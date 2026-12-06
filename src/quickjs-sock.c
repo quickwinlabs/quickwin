@@ -778,6 +778,122 @@ static JSValue js_getsockname(JSContext *ctx, JSValueConst this_val, int argc, J
     return obj;
 }
 
+/* ─── Winsock 薄封装：setsockopt / sendto / recvfrom ────────── */
+
+/* setsockopt(sock, level, optname, optval, optlen) — 纯薄封装。
+   optval 是"指针 number"（来自 ffi 分配缓冲的 .ptr，调用方保活），
+   optlen 为字节数；winsock 原形照搬，C 层不做任何语义转换。
+   number→int 选项（SO_REUSEADDR/…）与结构体选项（struct ip_mreq）
+   都由调用方自己拼缓冲，这里只转发指针 + 长度。
+   数值参数由 TS 类型约束保证，C 层不逐槽检查。 */
+static JSValue js_setsockopt(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    SockHandle *sock = get_sock(ctx, argv[0]);
+    if (!sock || sock->fd < 0)
+        return JS_ThrowTypeError(ctx, "Invalid sock handle");
+
+    GET_INT32(ctx, argv[1], level);
+    GET_INT32(ctx, argv[2], optname);
+    GET_INT64(ctx, argv[3], optval_ptr);
+    GET_INT32(ctx, argv[4], optlen);
+
+    int ret = setsockopt(sock->fd, level, optname, (const char *)(intptr_t)optval_ptr, optlen);
+    return JS_NewInt32(ctx, ret);
+}
+
+/* sendto(sock, buf, flags, addr, port) — IPv4 仅本轮。
+   buf 零拷贝（与 send 一致）；flags 必填（调用方显式传 0）。
+   非阻塞缓冲/路由不可用返回 0（等下次 FD_WRITE 重试），真错误 -1。 */
+static JSValue js_sendto(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    SockHandle *sock = get_sock(ctx, argv[0]);
+    if (!sock || sock->fd < 0)
+        return JS_ThrowTypeError(ctx, "Invalid sock handle");
+
+    size_t size;
+    uint8_t *buf = JS_GetArrayBuffer(ctx, &size, argv[1]);
+    if (!buf)
+        return JS_ThrowTypeError(ctx, "data must be ArrayBuffer");
+
+    GET_INT32(ctx, argv[2], flags);
+
+    const char *addr_str = JS_ToCString(ctx, argv[3]);
+
+    GET_INT32(ctx, argv[4], port);
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((unsigned short)port);
+    if (inet_pton(AF_INET, addr_str, &addr.sin_addr) != 1) {
+        JS_FreeCString(ctx, addr_str);
+        return JS_NewInt32(ctx, -1);
+    }
+    JS_FreeCString(ctx, addr_str);
+
+    int ret = sendto(sock->fd, (const char *)buf, (int)size, flags,
+                     (struct sockaddr *)&addr, sizeof(addr));
+    if (ret == SOCKET_ERROR) {
+        /* 非阻塞暂无路由/缓冲不是错误：返 0，等下次 FD_WRITE 重试 */
+        if (WSAGetLastError() == WSAEWOULDBLOCK)
+            return JS_NewInt32(ctx, 0);
+        return JS_NewInt32(ctx, -1);
+    }
+    return JS_NewInt32(ctx, ret);
+}
+
+/* recvfrom(sock, buf, flags?) — 拿源地址（mDNS 单播响应必需）。
+   返回 { bytes, addr, port }；bytes===0 = 暂无数据（等下次 FD_READ）；
+   真错误返回 null（UDP 上 recvfrom 出错即 socket 不可用）。 */
+static JSValue js_recvfrom(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    SockHandle *sock = get_sock(ctx, argv[0]);
+    if (!sock || sock->fd < 0)
+        return JS_ThrowTypeError(ctx, "Invalid sock handle");
+
+    size_t size;
+    uint8_t *buf = JS_GetArrayBuffer(ctx, &size, argv[1]);
+    if (!buf)
+        return JS_ThrowTypeError(ctx, "buf must be an ArrayBuffer");
+
+    GET_INT32_OPT(ctx, argv[2], flags, 0);
+
+    struct sockaddr_storage ss;
+    int len = sizeof(ss);
+    int ret = recvfrom(sock->fd, (char *)buf, (int)size, flags,
+                       (struct sockaddr *)&ss, &len);
+    if (ret == SOCKET_ERROR) {
+        if (WSAGetLastError() == WSAEWOULDBLOCK) {
+            /* 非阻塞暂无数据：bytes=0 哨兵，等下次 FD_READ 再 recvfrom */
+            JSValue obj = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, obj, "bytes", JS_NewInt32(ctx, 0));
+            JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ""));
+            JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, 0));
+            return obj;
+        }
+        return JS_NULL;
+    }
+
+    char ip[INET6_ADDRSTRLEN];
+    const char *ip_str = NULL;
+    int port = 0;
+    if (ss.ss_family == AF_INET) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
+        ip_str = inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
+        port = ntohs(sin->sin_port);
+    } else if (ss.ss_family == AF_INET6) {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
+        ip_str = inet_ntop(AF_INET6, &sin6->sin6_addr, ip, sizeof(ip));
+        port = ntohs(sin6->sin6_port);
+    }
+
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "bytes", JS_NewInt32(ctx, ret));
+    JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ip_str ? ip_str : ""));
+    JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, port));
+    return obj;
+}
+
 /* ─── Module exports ────────────────────────────────────────── */
 
 static const JSCFunctionListEntry sock_funcs[] = {
@@ -789,6 +905,9 @@ static const JSCFunctionListEntry sock_funcs[] = {
     JS_CFUNC_DEF("getsockname", 1, js_getsockname),
     JS_CFUNC_DEF("send", 3, js_send),
     JS_CFUNC_DEF("recv", 3, js_recv),
+    JS_CFUNC_DEF("setsockopt", 5, js_setsockopt),
+    JS_CFUNC_DEF("sendto", 5, js_sendto),
+    JS_CFUNC_DEF("recvfrom", 3, js_recvfrom),
     JS_CFUNC_DEF("last_error", 0, js_sock_last_error),
     JS_CFUNC_DEF("shutdown", 2, js_shutdown),
     JS_CFUNC_DEF("closesocket", 1, js_closesocket),

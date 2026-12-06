@@ -1394,6 +1394,25 @@ static void print_enums(void) {
     DEC(FD_CLOSE, FD_CLOSE);
     printf("}\n\n");
 
+    /* 多播/选项：setsockopt 的 level（SocketLevel）与 optname（SocketOpt）。
+       注意与 Protocol 的 IPPROTO_* 分属不同域：Protocol 只收 TCP/UDP 协议号，
+       SocketLevel 是 setsockopt 的 level 参数（SOL_SOCKET / IPPROTO_IP）。 */
+    ENUM(SocketLevel);
+    DEC(SOL_SOCKET, SOL_SOCKET);
+    DEC(IPPROTO_IP, IPPROTO_IP);
+    printf("}\n\n");
+
+    ENUM(SocketOpt);
+    DEC(REUSEADDR, SO_REUSEADDR);
+    DEC(BROADCAST, SO_BROADCAST);
+    DEC(ADD_MEMBERSHIP, IP_ADD_MEMBERSHIP);
+    DEC(DROP_MEMBERSHIP, IP_DROP_MEMBERSHIP);
+    DEC(MULTICAST_TTL, IP_MULTICAST_TTL);
+    DEC(MULTICAST_LOOP, IP_MULTICAST_LOOP);
+    /* IP_DEFAULT_MULTICAST_TTL 在旧 SDK（XP 世代 mingw 头）未定义，故不生成；
+       TTL 用默认值或显式 IP_MULTICAST_TTL 设置即可。 */
+    printf("}\n\n");
+
 
     /* wolfssl */
     printf("// ── wolfssl ──\n\n");

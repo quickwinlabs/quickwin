@@ -370,6 +370,18 @@ declare module "sock" {
      *  返回 >0 实际字节数 / 0 暂时无数据（非阻塞，等下次 FD_READ 重试）/ -1 socket 已不可用
      *  （优雅关闭或真错误，两者都意味着别再要了；用 last_error() 区分，见下）。 */
     function recv(sock: SockHandle, buf: ArrayBuffer, flags?: number): number;
+    /** setsockopt(sock, level, optname, optval, optlen) — winsock 原形薄封装。
+     *  optval 是"指针 number"（来自 ffi 分配的缓冲 .ptr，调用方保活），optlen 为字节数。
+     *  int 选项（SO_REUSEADDR/SO_BROADCAST/IP_MULTICAST_TTL/…）与结构体选项
+     *  （struct ip_mreq，IP_ADD_MEMBERSHIP/IP_DROP_MEMBERSHIP）都由调用方自拼缓冲，
+     *  C 层只转发指针+长度。返回 setsockopt 原值（0/-1）。 */
+    function setsockopt(sock: SockHandle, level: number, optname: number, optval: number, optlen: number): number;
+    /** sendto(sock, buf, flags, addr, port) — IPv4 仅本轮。buf 零拷贝，flags 必填（一般显式传 0）。
+     *  返回实际送出字节数；非阻塞暂无路由返回 0（等下次 FD_WRITE 重试）；真错误返回 -1。 */
+    function sendto(sock: SockHandle, buf: ArrayBuffer, flags: number, addr: string, port: number): number;
+    /** recvfrom(sock, buf, flags?) — 读入调用方 buf 并返回 { bytes, addr, port }（源地址）。
+     *  bytes===0 表示暂无数据（非阻塞，等下次 FD_READ 重试）；返回 null 表示真错误。 */
+    function recvfrom(sock: SockHandle, buf: ArrayBuffer, flags?: number): { bytes: number; addr: string; port: number } | null;
     /** last_error() — WSAGetLastError() 原值。thread-local，必须紧跟失败的 recv/send/connect 调用后读，
      *  中间不要夹别的 Winsock 调用。用于区分 WSAEWOULDBLOCK 与真错误，正常路径不需要。 */
     function last_error(): number;

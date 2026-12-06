@@ -1266,6 +1266,20 @@ export const enum FdEvent {
     FD_CLOSE = 32, // 0x20
 }
 
+export const enum SocketLevel {
+    SOL_SOCKET = 65535, // 0xFFFF
+    IPPROTO_IP = 0, // 0x0
+}
+
+export const enum SocketOpt {
+    REUSEADDR = 4, // 0x4
+    BROADCAST = 32, // 0x20
+    ADD_MEMBERSHIP = 12, // 0xC
+    DROP_MEMBERSHIP = 13, // 0xD
+    MULTICAST_TTL = 10, // 0xA
+    MULTICAST_LOOP = 11, // 0xB
+}
+
 // ── wolfssl ──
 
 export const enum VerifyMode {
@@ -1433,6 +1447,8 @@ declare global {
         Protocol: Protocol
         Shutdown: Shutdown
         FdEvent: FdEvent
+        SocketLevel: SocketLevel
+        SocketOpt: SocketOpt
         VerifyMode: VerifyMode
         SniType: SniType
         FileType: FileType
