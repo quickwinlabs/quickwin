@@ -157,13 +157,16 @@ export function decodeSockaddr(buf: ArrayBuffer): { addr: string; port: number }
  *  getsockname/recvfrom/accept 每次调用前需 reset()（winsock 会回写实际字节数到 len 槽）。 */
 export function allocSockaddrStorage() {
     const storage = U8.alloc(128)
-    const len = U32.alloc(1)
+    // len 槽初值 128：encode(v) = 分配 1 元素 + 写初值（本机序 LE，与 winsock in/out len 一致）。
+    // 用 U32.alloc 零填充会得 0，导致 getsockname/recvfrom 以 0 长度调用失败（WSAEFAULT）。
+    const len = U32.encode(128)
+    const reset = () => U32.encode(128, len)
     return {
         storage,
         len,
         /** len 槽重置为 128（in/out 语义：入=缓冲容量，winsock 回写出参实际字节数）。 */
-        reset() { new DataView(len).setUint32(0, 128, true) },
+        reset,
         /** 读回 winsock 回写的实际字节数。 */
-        actual() { return new DataView(len).getUint32(0, true) },
+        actual() { return U32.decode(len) },
     }
 }
