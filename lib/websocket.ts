@@ -3,6 +3,7 @@ import * as sock from 'sock'
 import * as wolfssl from 'wolfssl'
 import * as os from 'os'
 import { FdEvent, ReturnCode, SniType, VerifyMode, WolfsslErrorCode } from '../constants'
+import { makeSockaddr } from './sockaddr.js'
 
 // ── Constants ──
 
@@ -288,7 +289,18 @@ class WebSocketImpl {
             if (this._state !== State.CLOSED) this._setState(State.CLOSED)
         }
 
-        this._sock = sock.socket()
+        const ip = sock.resolve(host)
+        if (!ip) {
+            const self = this
+            os.setTimeout(() => {
+                self._fireError(new Error('DNS resolution failed for: ' + host))
+                if (self._state !== State.CLOSED) self._setState(State.CLOSED)
+            }, 0)
+            return
+        }
+        const sa = makeSockaddr(ip, port)
+
+        this._sock = sock.socket(sa.family)
         if (this._sock < 0) {
             const self = this
             os.setTimeout(() => {
@@ -439,17 +451,7 @@ class WebSocketImpl {
             }
         })
 
-        const ip = sock.resolve(host)
-        if (!ip) {
-            cleanup()
-            const self = this
-            os.setTimeout(() => {
-                self._fireError(new Error('DNS resolution failed for: ' + host))
-                if (self._state !== State.CLOSED) self._setState(State.CLOSED)
-            }, 0)
-            return
-        }
-        sock.connect(fd, ip, port)
+        sock.connect(fd, sa.ptr, sa.len)
     }
 
     private _sendRaw(buf: ArrayBuffer): void {

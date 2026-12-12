@@ -856,3 +856,32 @@ export const NOTIFYICONDATAW_DECL = {
 } satisfies C_Struct
 
 export const NOTIFYICONDATAW = /* @__PURE__ */ struct('NOTIFYICONDATAW', NOTIFYICONDATAW_DECL)
+
+// ════════════════════════════════════════════════════════════════
+// Winsock 地址结构（薄封装 sock 模块的 sockaddr 布局；拼装/解码工具在 lib/sockaddr.ts）
+// ════════════════════════════════════════════════════════════════
+
+/** IPv4 地址（16B）：sin_family 主机序（struct 写本机序零转换），
+ *  sin_port/sin_addr 网络序（u8[] 显式存 BE 字节，无 htons/htonl）。 */
+export const SOCKADDR_IN_DECL = {
+    '#': 'struct',
+    sin_family: 'u16',
+    sin_port: 'u8[2]',
+    sin_addr: 'u8[4]',
+    sin_zero: 'u8[8]',
+} satisfies C_Struct
+
+export const SOCKADDR_IN = /* @__PURE__ */ struct('SOCKADDR_IN', SOCKADDR_IN_DECL)
+
+/** IPv6 地址（28B）：sin6_family 主机序，sin6_port/sin6_addr 网络序。 */
+export const SOCKADDR_IN6_DECL = {
+    '#': 'struct',
+    sin6_family: 'u16',
+    sin6_port: 'u8[2]',
+    sin6_flowinfo: 'u32',
+    sin6_addr: 'u8[16]',
+    sin6_scope_id: 'u32',
+} satisfies C_Struct
+
+export const SOCKADDR_IN6 = /* @__PURE__ */ struct('SOCKADDR_IN6', SOCKADDR_IN6_DECL)
+

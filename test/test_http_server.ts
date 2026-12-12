@@ -6,12 +6,14 @@ import { Tester } from './test_helper.js'
 import { createServer } from '../lib/http-server.js'
 import '../lib/fetch.js'
 import { FdEvent } from '../constants'
+import { makeSockaddr } from '../lib/sockaddr.js'
 
 // ── Minimal raw HTTP client for testing ──
 
 function httpSend(host: string, port: number, raw: string, nResponses = 1): Promise<string> {
     return new Promise((resolve, reject) => {
-        const s = sock.socket()
+        const sa = makeSockaddr(host, port)
+        const s = sock.socket(sa.family)
         if (s < 0) { reject(new Error('socket create failed')); return }
         let buf = ''
         let done = false
@@ -58,7 +60,7 @@ function httpSend(host: string, port: number, raw: string, nResponses = 1): Prom
                 if (!done) { done = true; os.clearTimeout(timer); sock.closesocket(s); resolve(buf) }
             }
         })
-        sock.connect(s, host, port)
+        sock.connect(s, sa.ptr, sa.len)
     })
 }
 
@@ -75,7 +77,8 @@ function httpSend(host: string, port: number, raw: string, nResponses = 1): Prom
 function httpSendPaced(host: string, port: number, ep: string, n: number, quantum: number,
     delayMs = 0, timeoutMs = 15000): Promise<string> {
     return new Promise((resolve, reject) => {
-        const s = sock.socket()
+        const sa = makeSockaddr(host, port)
+        const s = sock.socket(sa.family)
         if (s < 0) { reject(new Error('socket create failed')); return }
         let buf = ''
         let done = false
@@ -139,7 +142,7 @@ function httpSendPaced(host: string, port: number, ep: string, n: number, quantu
             }
             if (!done && (event.lNetworkEvents & FdEvent.FD_CLOSE)) settle()
         })
-        sock.connect(s, host, port)
+        sock.connect(s, sa.ptr, sa.len)
     })
 }
 

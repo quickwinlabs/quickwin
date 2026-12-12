@@ -4,6 +4,7 @@ import * as os from 'os'
 import * as std from 'std'
 import { Tester } from './test_helper.js'
 import { FdEvent, ReturnCode, SniType, VerifyMode } from '../constants'
+import { makeSockaddr } from '../lib/sockaddr.js'
 
 const HTTPS_PORT = 18924
 const WANT_READ = 2
@@ -22,7 +23,8 @@ export const suite = {
         //    caller-owned buffer (thin wrapper — errors stay numbers) ──
         t.section('wolfSSL_read contract (HTTPS /large/65536)')
         await new Promise<void>((resolve) => {
-            const s = sock.socket()
+            const sa = makeSockaddr('127.0.0.1', HTTPS_PORT)
+            const s = sock.socket(sa.family)
             if (s === null || s < 0) {
                 assert('socket() ok', false)
                 resolve()
@@ -178,7 +180,7 @@ export const suite = {
                     }
                 }
             })
-            sock.connect(s, '127.0.0.1', HTTPS_PORT)
+            sock.connect(s, sa.ptr, sa.len)
         })
     }
 }

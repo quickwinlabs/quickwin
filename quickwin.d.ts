@@ -353,17 +353,29 @@ declare module "sock" {
     type SockType = import('./constants').SockType;
     type Protocol = import('./constants').Protocol;
     type Shutdown = import('./constants').Shutdown;
+    // sock 模块指针参数按 FFI 品牌化约定收窄（运行期仍是 number，类型层收窄）：
+    //  addrPtr 恒非空（makeSockaddr 品牌 SockAddrPtr = Ptr<'SOCKADDR_IN'>|Ptr<'SOCKADDR_IN6'>）；
+    //  出参缓冲/长度槽是调用方 U8/U32.alloc().ptr（Ptr<'u8'> / Ptr<'u32'>）；
+    //  accept 的对端地址可选 → 重载强制成对。
+    type Ptr<N extends string> = import('./lib/ffi/ctype').Ptr<N>;
+    type SockAddrPtr = import('./lib/sockaddr').SockAddrPtr;
 
     function socket(domain?: AddrFamily, type?: SockType, protocol?: Protocol): SockHandle;
-    function connect(sock: SockHandle, addr: string, port: number): number;
-    /** bind(sock, addr, port) — addr 可为 "0.0.0.0"/"127.0.0.1"/"::"/"::1" 或 null（任意地址）；失败返回 -1 */
-    function bind(sock: SockHandle, addr: string | null, port: number): number;
+    function connect(sock: SockHandle, addrPtr: SockAddrPtr, addrLen: number): number;
+    /** bind(sock, addrPtr, addrLen) — 拼好的 winsock sockaddr 指针+长度（调用方用 ffi struct 自拼）；失败返回 -1 */
+    function bind(sock: SockHandle, addrPtr: SockAddrPtr, addrLen: number): number;
     /** listen(sock, backlog?) — 成功后该 socket 转为监听模式，on_event 会收到 FD_ACCEPT */
     function listen(sock: SockHandle, backlog?: number): number;
-    /** accept(sock) — 接受一个连接，返回 { handle, addr, port }，无可接受连接时返回 null */
-    function accept(sock: SockHandle): { handle: SockHandle; addr: string; port: number } | null;
-    /** getsockname(sock) — 返回本地绑定地址 { addr, port }（port=0 自动分配后可用它查询实际端口） */
-    function getsockname(sock: SockHandle): { addr: string; port: number } | null;
+    /** accept(sock) — 接受一个连接，返回新 handle（已绑事件）；无可接受连接时返回 null。
+     *  不需要对端地址时用本重载（C 侧传 NULL）。 */
+    function accept(sock: SockHandle): SockHandle | null;
+    /** accept(sock, fromPtr, fromLenPtr) — 同上，但 winsock 回填对端地址：fromPtr 是调用方分配的
+     *  sockaddr_storage 出参（≥128B，U8.alloc(128).ptr），fromLenPtr 指向 in/out 长度
+     *  （入 128，U32.alloc(1).ptr）。两参必须成对给出（本重载强制）。 */
+    function accept(sock: SockHandle, fromPtr: Ptr<'u8'>, fromLenPtr: Ptr<'u32'>): SockHandle | null;
+    /** getsockname(sock, namePtr, nameLenPtr) — 回填本地绑定地址到调用方缓冲（sockaddr_storage + in/out 长度）。
+     *  返回 getsockname 原值（0/-1）；地址由调用方解码。 */
+    function getsockname(sock: SockHandle, namePtr: Ptr<'u8'>, nameLenPtr: Ptr<'u32'>): number;
     /** send(sock, buf, flags?) — 返回实际送出字节数；非阻塞缓冲满返回 0（入队等 FD_WRITE 重发）；真错误返回 -1 */
     function send(sock: SockHandle, buf: ArrayBuffer, flags?: number): number;
     /** recv(sock, buf, flags?) — 读入调用方提供的 buf，零拷贝。
@@ -376,12 +388,15 @@ declare module "sock" {
      *  （struct ip_mreq，IP_ADD_MEMBERSHIP/IP_DROP_MEMBERSHIP）都由调用方自拼缓冲，
      *  C 层只转发指针+长度。返回 setsockopt 原值（0/-1）。 */
     function setsockopt(sock: SockHandle, level: number, optname: number, optval: number, optlen: number): number;
-    /** sendto(sock, buf, flags, addr, port) — IPv4 仅本轮。buf 零拷贝，flags 必填（一般显式传 0）。
+    /** sendto(sock, buf, flags, addrPtr, addrLen) — winsock 原形薄封装。buf 零拷贝，flags 必填（一般显式传 0）。
+     *  addrPtr/addrLen 是拼好的 sockaddr 指针+长度（v4 16B/v6 28B）。
      *  返回实际送出字节数；非阻塞暂无路由返回 0（等下次 FD_WRITE 重试）；真错误返回 -1。 */
-    function sendto(sock: SockHandle, buf: ArrayBuffer, flags: number, addr: string, port: number): number;
-    /** recvfrom(sock, buf, flags?) — 读入调用方 buf 并返回 { bytes, addr, port }（源地址）。
-     *  bytes===0 表示暂无数据（非阻塞，等下次 FD_READ 重试）；返回 null 表示真错误。 */
-    function recvfrom(sock: SockHandle, buf: ArrayBuffer, flags?: number): { bytes: number; addr: string; port: number } | null;
+    function sendto(sock: SockHandle, buf: ArrayBuffer, flags: number, addrPtr: SockAddrPtr, addrLen: number): number;
+    /** recvfrom(sock, buf, flags, fromPtr, fromLenPtr) — winsock 原形薄封装。
+     *  fromPtr 是调用方分配的 sockaddr_storage 出参（≥128B，U8.alloc(128).ptr），
+     *  fromLenPtr 指向 in/out 长度（入 128，U32.alloc(1).ptr）。
+     *  返回 bytes：>0 实际接收 / 0 暂无数据（等下次 FD_READ 重试）/ -1 真错误。源地址由调用方解码。 */
+    function recvfrom(sock: SockHandle, buf: ArrayBuffer, flags: number, fromPtr: Ptr<'u8'>, fromLenPtr: Ptr<'u32'>): number;
     /** last_error() — WSAGetLastError() 原值。thread-local，必须紧跟失败的 recv/send/connect 调用后读，
      *  中间不要夹别的 Winsock 调用。用于区分 WSAEWOULDBLOCK 与真错误，正常路径不需要。 */
     function last_error(): number;

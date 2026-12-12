@@ -324,69 +324,18 @@ static JSValue js_socket(JSContext *ctx, JSValueConst this_val, int argc, JSValu
 static JSValue js_connect(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     SockHandle *sock = get_sock(ctx, argv[0]);
-    if (!sock)
+    if (!sock || sock->fd < 0)
         return JS_ThrowTypeError(ctx, "Invalid sock handle");
 
-    const char *host = JS_ToCString(ctx, argv[1]);
-    if (!host)
-        return JS_ThrowTypeError(ctx, "host required");
+    GET_INT64(ctx, argv[1], addr_ptr);
+    GET_INT32(ctx, argv[2], addr_len);
 
-    int port;
-    if (JS_ToInt32(ctx, &port, argv[2])) {
-        JS_FreeCString(ctx, host);
-        return JS_ThrowTypeError(ctx, "port required");
-    }
-
-    int is_ipv6 = (strchr(host, ':') != NULL);
-    SOCKET fd = sock->fd;
-    int ret;
-
-    if (is_ipv6) {
-        struct sockaddr_in6 addr;
-        memset(&addr, 0, sizeof(addr));
-        addr.sin6_family = AF_INET6;
-        addr.sin6_port = htons(port);
-        if (inet_pton(AF_INET6, host, &addr.sin6_addr) != 1) {
-            JS_FreeCString(ctx, host);
-            return JS_NewInt32(ctx, -1);
-        }
-        JS_FreeCString(ctx, host);
-
-        /* Need an AF_INET6 socket — recreate if necessary */
-        if (fd != INVALID_SOCKET) {
-            (void)closesocket(fd);
-            fd = socket(AF_INET6, SOCK_STREAM, 0);
-            if (fd == INVALID_SOCKET)
-                return JS_NewInt32(ctx, -1);
-            u_long mode = 1;
-            ioctlsocket(fd, FIONBIO, &mode);
-            WSAEventSelect(fd, sock->event, FD_READ | FD_WRITE | FD_CONNECT | FD_CLOSE);
-            sock->fd = (int)fd;
-            sock->af = AF_INET6;
-        }
-
-        ret = connect(fd, (struct sockaddr*)&addr, sizeof(addr));
-    } else {
-        struct sockaddr_in addr;
-        memset(&addr, 0, sizeof(addr));
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(port);
-        addr.sin_addr.s_addr = inet_addr(host);
-
-        if (addr.sin_addr.s_addr == INADDR_NONE) {
-            JS_FreeCString(ctx, host);
-            return JS_NewInt32(ctx, -1);
-        }
-
-        JS_FreeCString(ctx, host);
-        ret = connect(fd, (struct sockaddr*)&addr, sizeof(addr));
-    }
-
+    int ret = connect(sock->fd, (struct sockaddr *)(intptr_t)addr_ptr, addr_len);
     if (ret == 0)
         return JS_NewInt32(ctx, 0);
 
-    int err = WSAGetLastError();
-    if (err == WSAEWOULDBLOCK)
+    /* 非阻塞连接进行中（WSAEWOULDBLOCK）不是错误：返 0，等 FD_CONNECT 事件 */
+    if (WSAGetLastError() == WSAEWOULDBLOCK)
         return JS_NewInt32(ctx, 0);
 
     return JS_NewInt32(ctx, -1);
@@ -578,90 +527,17 @@ static JSValue js_resolve(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 
 /* ─── Server-side support ───────────────────────────────────── */
 
-/* Recreate the socket fd with the given address family, reusing the
-   existing WSA event handle. Used when bind() needs a different family. */
-static int sock_rebind_fd(SockHandle *sock, int af, int event_mask)
-{
-    SOCKET fd = socket(af, SOCK_STREAM, 0);
-    if (fd == INVALID_SOCKET)
-        return -1;
-
-    u_long mode = 1;
-    ioctlsocket(fd, FIONBIO, &mode);
-
-    if (WSAEventSelect(fd, sock->event, event_mask) == SOCKET_ERROR) {
-        closesocket(fd);
-        return -1;
-    }
-
-    if (sock->fd >= 0) {
-        WSAEventSelect(sock->fd, sock->event, 0);
-        closesocket(sock->fd);
-    }
-    sock->fd = (int)fd;
-    sock->af = af;
-    return 0;
-}
-
 static JSValue js_bind(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     SockHandle *sock = get_sock(ctx, argv[0]);
     if (!sock || sock->fd < 0)
         return JS_ThrowTypeError(ctx, "Invalid sock handle");
 
-    const char *host = NULL;
-    if (argc > 1 && !JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1]))
-        host = JS_ToCString(ctx, argv[1]);
+    GET_INT64(ctx, argv[1], addr_ptr);
+    GET_INT32(ctx, argv[2], addr_len);
 
-    int port = 0;
-    if (argc > 2) JS_ToInt32(ctx, &port, argv[2]);
-
-    int is_ipv6 = (host && strchr(host, ':') != NULL) ? 1 : 0;
-    int ret;
-
-    if (is_ipv6) {
-        if (sock->af != AF_INET6) {
-            if (sock_rebind_fd(sock, AF_INET6, FD_READ | FD_WRITE | FD_CONNECT | FD_CLOSE)) {
-                if (host) JS_FreeCString(ctx, host);
-                return JS_NewInt32(ctx, -1);
-            }
-        }
-        struct sockaddr_in6 addr;
-        memset(&addr, 0, sizeof(addr));
-        addr.sin6_family = AF_INET6;
-        addr.sin6_port = htons((unsigned short)port);
-        if (host && host[0] && strcmp(host, "::") != 0) {
-            if (inet_pton(AF_INET6, host, &addr.sin6_addr) != 1) {
-                if (host) JS_FreeCString(ctx, host);
-                return JS_NewInt32(ctx, -1);
-            }
-        }
-        ret = bind(sock->fd, (struct sockaddr *)&addr, sizeof(addr));
-    } else {
-        if (sock->af != AF_INET) {
-            if (sock_rebind_fd(sock, AF_INET, FD_READ | FD_WRITE | FD_CONNECT | FD_CLOSE)) {
-                if (host) JS_FreeCString(ctx, host);
-                return JS_NewInt32(ctx, -1);
-            }
-        }
-        struct sockaddr_in addr;
-        memset(&addr, 0, sizeof(addr));
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons((unsigned short)port);
-        if (host && host[0]) {
-            addr.sin_addr.s_addr = inet_addr(host);
-            if (addr.sin_addr.s_addr == INADDR_NONE) {
-                if (host) JS_FreeCString(ctx, host);
-                return JS_NewInt32(ctx, -1);
-            }
-        } else {
-            addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        }
-        ret = bind(sock->fd, (struct sockaddr *)&addr, sizeof(addr));
-    }
-
-    if (host) JS_FreeCString(ctx, host);
-    return JS_NewInt32(ctx, ret == 0 ? 0 : -1);
+    int ret = bind(sock->fd, (struct sockaddr *)(intptr_t)addr_ptr, addr_len);
+    return JS_NewInt32(ctx, ret);
 }
 
 static JSValue js_listen(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -687,12 +563,28 @@ static JSValue js_accept(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     if (!sock || sock->fd < 0)
         return JS_ThrowTypeError(ctx, "Invalid sock handle");
 
-    struct sockaddr_storage ss;
-    int len = sizeof(ss);
-    SOCKET newfd = accept(sock->fd, (struct sockaddr *)&ss, &len);
+    /* from_ptr/from_len_ptr 可选（调用方不需要对端地址时可省）：
+       winsock accept 允许 (NULL, NULL)。 */
+    int has_from = (argc > 1 && !JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1]));
+    SOCKET newfd;
+    intptr_t from_ptr = 0;
+    if (has_from) {
+        GET_INT64(ctx, argv[1], from_ptr);
+        GET_INT64(ctx, argv[2], from_len_ptr);
+        int len = *(int *)(intptr_t)from_len_ptr;
+        newfd = accept(sock->fd, (struct sockaddr *)(intptr_t)from_ptr, &len);
+        *(int *)(intptr_t)from_len_ptr = len;
+    } else {
+        newfd = accept(sock->fd, NULL, NULL);
+    }
     if (newfd == INVALID_SOCKET)
         return JS_NULL;
 
+    ADDRESS_FAMILY peer_family = has_from
+        ? ((struct sockaddr *)from_ptr)->sa_family : AF_INET;
+
+    /* 事件绑定（非阻塞 + 每 socket 一个 WSAEVENT）——事件循环集成层，
+       不是地址转换，薄封装边界内保留。 */
     u_long mode = 1;
     ioctlsocket(newfd, FIONBIO, &mode);
 
@@ -722,30 +614,13 @@ static JSValue js_accept(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     }
 
     ns->fd = (int)newfd;
-    ns->af = (ss.ss_family == AF_INET6) ? AF_INET6 : AF_INET;
+    ns->af = (peer_family == AF_INET6) ? AF_INET6 : AF_INET;
     ns->event = event;
     ns->on_event = JS_UNDEFINED;
     ns->js_ctx = ctx;
     r->slot_count++;
 
-    char ip[INET6_ADDRSTRLEN];
-    const char *ip_str = NULL;
-    int port = 0;
-    if (ss.ss_family == AF_INET) {
-        struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
-        ip_str = inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
-        port = ntohs(sin->sin_port);
-    } else if (ss.ss_family == AF_INET6) {
-        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
-        ip_str = inet_ntop(AF_INET6, &sin6->sin6_addr, ip, sizeof(ip));
-        port = ntohs(sin6->sin6_port);
-    }
-
-    JSValue obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "handle", JS_NewInt32(ctx, (int)(ns - r->slots)));
-    JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ip_str ? ip_str : ""));
-    JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, port));
-    return obj;
+    return JS_NewInt32(ctx, (int)(ns - r->slots));
 }
 
 static JSValue js_getsockname(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -754,28 +629,14 @@ static JSValue js_getsockname(JSContext *ctx, JSValueConst this_val, int argc, J
     if (!sock || sock->fd < 0)
         return JS_ThrowTypeError(ctx, "Invalid sock handle");
 
-    struct sockaddr_storage ss;
-    int len = sizeof(ss);
-    if (getsockname(sock->fd, (struct sockaddr *)&ss, &len) != 0)
-        return JS_NULL;
+    GET_INT64(ctx, argv[1], name_ptr);
+    GET_INT64(ctx, argv[2], name_len_ptr);
+    int len = *(int *)(intptr_t)name_len_ptr;
 
-    char ip[INET6_ADDRSTRLEN];
-    const char *ip_str = NULL;
-    int port = 0;
-    if (ss.ss_family == AF_INET) {
-        struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
-        ip_str = inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
-        port = ntohs(sin->sin_port);
-    } else if (ss.ss_family == AF_INET6) {
-        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
-        ip_str = inet_ntop(AF_INET6, &sin6->sin6_addr, ip, sizeof(ip));
-        port = ntohs(sin6->sin6_port);
-    }
+    int ret = getsockname(sock->fd, (struct sockaddr *)(intptr_t)name_ptr, &len);
+    *(int *)(intptr_t)name_len_ptr = len;
 
-    JSValue obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ip_str ? ip_str : ""));
-    JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, port));
-    return obj;
+    return JS_NewInt32(ctx, ret);
 }
 
 /* ─── Winsock 薄封装：setsockopt / sendto / recvfrom ────────── */
@@ -801,8 +662,9 @@ static JSValue js_setsockopt(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_NewInt32(ctx, ret);
 }
 
-/* sendto(sock, buf, flags, addr, port) — IPv4 仅本轮。
+/* sendto(sock, buf, flags, addr_ptr, addr_len) — winsock 原形薄封装。
    buf 零拷贝（与 send 一致）；flags 必填（调用方显式传 0）。
+   addr_ptr/addr_len 由调用方用 ffi struct 拼 sockaddr 传入（v4 16B/v6 28B）。
    非阻塞缓冲/路由不可用返回 0（等下次 FD_WRITE 重试），真错误 -1。 */
 static JSValue js_sendto(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -816,23 +678,11 @@ static JSValue js_sendto(JSContext *ctx, JSValueConst this_val, int argc, JSValu
         return JS_ThrowTypeError(ctx, "data must be ArrayBuffer");
 
     GET_INT32(ctx, argv[2], flags);
-
-    const char *addr_str = JS_ToCString(ctx, argv[3]);
-
-    GET_INT32(ctx, argv[4], port);
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons((unsigned short)port);
-    if (inet_pton(AF_INET, addr_str, &addr.sin_addr) != 1) {
-        JS_FreeCString(ctx, addr_str);
-        return JS_NewInt32(ctx, -1);
-    }
-    JS_FreeCString(ctx, addr_str);
+    GET_INT64(ctx, argv[3], addr_ptr);
+    GET_INT32(ctx, argv[4], addr_len);
 
     int ret = sendto(sock->fd, (const char *)buf, (int)size, flags,
-                     (struct sockaddr *)&addr, sizeof(addr));
+                     (struct sockaddr *)(intptr_t)addr_ptr, addr_len);
     if (ret == SOCKET_ERROR) {
         /* 非阻塞暂无路由/缓冲不是错误：返 0，等下次 FD_WRITE 重试 */
         if (WSAGetLastError() == WSAEWOULDBLOCK)
@@ -842,9 +692,12 @@ static JSValue js_sendto(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return JS_NewInt32(ctx, ret);
 }
 
-/* recvfrom(sock, buf, flags?) — 拿源地址（mDNS 单播响应必需）。
-   返回 { bytes, addr, port }；bytes===0 = 暂无数据（等下次 FD_READ）；
-   真错误返回 null（UDP 上 recvfrom 出错即 socket 不可用）。 */
+/* recvfrom(sock, buf, flags, from_ptr, from_len_ptr) — winsock 原形薄封装。
+   buf 零拷贝；flags 必填（一般显式传 0）。
+   from_ptr 是调用方分配的 sockaddr_storage 出参缓冲（≥128B），
+   from_len_ptr 指向 in/out 长度（入 128，winsock 回写实际字节数）。
+   返回 bytes：>0 实际接收 / 0 暂无数据（等下次 FD_READ）/ -1 真错误。
+   源地址由调用方从 from_ptr 读回（用 ffi struct decode）。 */
 static JSValue js_recvfrom(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     SockHandle *sock = get_sock(ctx, argv[0]);
@@ -856,42 +709,22 @@ static JSValue js_recvfrom(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     if (!buf)
         return JS_ThrowTypeError(ctx, "buf must be an ArrayBuffer");
 
-    GET_INT32_OPT(ctx, argv[2], flags, 0);
+    GET_INT32(ctx, argv[2], flags);
+    GET_INT64(ctx, argv[3], from_ptr);
+    GET_INT64(ctx, argv[4], from_len_ptr);
+    int len = *(int *)(intptr_t)from_len_ptr;
 
-    struct sockaddr_storage ss;
-    int len = sizeof(ss);
     int ret = recvfrom(sock->fd, (char *)buf, (int)size, flags,
-                       (struct sockaddr *)&ss, &len);
+                       (struct sockaddr *)(intptr_t)from_ptr, &len);
+    *(int *)(intptr_t)from_len_ptr = len;
+
     if (ret == SOCKET_ERROR) {
-        if (WSAGetLastError() == WSAEWOULDBLOCK) {
-            /* 非阻塞暂无数据：bytes=0 哨兵，等下次 FD_READ 再 recvfrom */
-            JSValue obj = JS_NewObject(ctx);
-            JS_SetPropertyStr(ctx, obj, "bytes", JS_NewInt32(ctx, 0));
-            JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ""));
-            JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, 0));
-            return obj;
-        }
-        return JS_NULL;
+        /* 非阻塞暂无数据：0 哨兵，等下次 FD_READ 再 recvfrom */
+        if (WSAGetLastError() == WSAEWOULDBLOCK)
+            return JS_NewInt32(ctx, 0);
+        return JS_NewInt32(ctx, -1);
     }
-
-    char ip[INET6_ADDRSTRLEN];
-    const char *ip_str = NULL;
-    int port = 0;
-    if (ss.ss_family == AF_INET) {
-        struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
-        ip_str = inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
-        port = ntohs(sin->sin_port);
-    } else if (ss.ss_family == AF_INET6) {
-        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
-        ip_str = inet_ntop(AF_INET6, &sin6->sin6_addr, ip, sizeof(ip));
-        port = ntohs(sin6->sin6_port);
-    }
-
-    JSValue obj = JS_NewObject(ctx);
-    JS_SetPropertyStr(ctx, obj, "bytes", JS_NewInt32(ctx, ret));
-    JS_SetPropertyStr(ctx, obj, "addr", JS_NewString(ctx, ip_str ? ip_str : ""));
-    JS_SetPropertyStr(ctx, obj, "port", JS_NewInt32(ctx, port));
-    return obj;
+    return JS_NewInt32(ctx, ret);
 }
 
 /* ─── Module exports ────────────────────────────────────────── */
@@ -901,13 +734,13 @@ static const JSCFunctionListEntry sock_funcs[] = {
     JS_CFUNC_DEF("connect", 3, js_connect),
     JS_CFUNC_DEF("bind", 3, js_bind),
     JS_CFUNC_DEF("listen", 2, js_listen),
-    JS_CFUNC_DEF("accept", 1, js_accept),
-    JS_CFUNC_DEF("getsockname", 1, js_getsockname),
+    JS_CFUNC_DEF("accept", 3, js_accept),
+    JS_CFUNC_DEF("getsockname", 3, js_getsockname),
     JS_CFUNC_DEF("send", 3, js_send),
     JS_CFUNC_DEF("recv", 3, js_recv),
     JS_CFUNC_DEF("setsockopt", 5, js_setsockopt),
     JS_CFUNC_DEF("sendto", 5, js_sendto),
-    JS_CFUNC_DEF("recvfrom", 3, js_recvfrom),
+    JS_CFUNC_DEF("recvfrom", 5, js_recvfrom),
     JS_CFUNC_DEF("last_error", 0, js_sock_last_error),
     JS_CFUNC_DEF("shutdown", 2, js_shutdown),
     JS_CFUNC_DEF("closesocket", 1, js_closesocket),

@@ -18,6 +18,7 @@ import {
     ResponseImpl,
 } from './http-common.js'
 import { FdEvent, ReturnCode, SniType, VerifyMode, WolfsslErrorCode } from '../constants'
+import { makeSockaddr } from './sockaddr.js'
 
 // ── Socket read helpers ──
 
@@ -191,7 +192,12 @@ async function fetchRequest(req: RequestImpl): Promise<ResponseImpl> {
 
         armTimeout()
 
-        s = sock.socket()
+        const ip = sock.resolve(parsedUrl.hostname)
+        if (!ip) { doReject(new Error('DNS resolution failed for: ' + parsedUrl.hostname)); return }
+        const port = parseInt(parsedUrl.port, 10) || (isHTTPS ? 443 : 80)
+        const sa = makeSockaddr(ip, port)
+
+        s = sock.socket(sa.family)
         if (s < 0) { doReject(new Error('Failed to create socket')); return }
         const fd = s
 
@@ -416,12 +422,7 @@ async function fetchRequest(req: RequestImpl): Promise<ResponseImpl> {
             }
         })
 
-        const ip = sock.resolve(parsedUrl.hostname)
-        if (!ip) {
-            doReject(new Error('DNS resolution failed for: ' + parsedUrl.hostname))
-            return
-        }
-        sock.connect(s, ip, parseInt(parsedUrl.port, 10) || (isHTTPS ? 443 : 80))
+        sock.connect(s, sa.ptr, sa.len)
     })
 }
 

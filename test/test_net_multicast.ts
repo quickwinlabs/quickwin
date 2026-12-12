@@ -11,6 +11,7 @@ import * as os from 'os'
 import { Tester } from './test_helper.js'
 import { FdEvent, AddrFamily, SockType, Protocol, SocketLevel, SocketOpt } from '../constants'
 import { I32, U32 } from '../lib/ffi/scalar.js'
+import { makeSockaddr, decodeSockaddr, allocSockaddrStorage } from '../lib/sockaddr.js'
 
 const GROUP = '224.0.0.251' // mDNS 组播组
 const PORT = 5353          // mDNS 端口
@@ -34,7 +35,8 @@ export const suite = {
         }
 
         // bind 0.0.0.0:5353
-        if (sock.bind(rx, '0.0.0.0', PORT) !== 0) {
+        const bindSa = makeSockaddr('0.0.0.0', PORT)
+        if (sock.bind(rx, bindSa.ptr, bindSa.len) !== 0) {
             t.skipCase('bind 0.0.0.0:5353 (in use?): err=' + sock.last_error())
             sock.closesocket(rx)
             return
@@ -61,7 +63,8 @@ export const suite = {
         }
         const buf = new ArrayBuffer(MSG.length)
         new Uint8Array(buf).set([...MSG].map(c => c.charCodeAt(0)))
-        const sent = sock.sendto(tx, buf, 0, GROUP, PORT)
+        const dst = makeSockaddr(GROUP, PORT)
+        const sent = sock.sendto(tx, buf, 0, dst.ptr, dst.len)
         if (sent !== MSG.length) {
             t.skipCase('sendto returned ' + sent + ' (err=' + sock.last_error() + ')')
             sock.closesocket(tx)
@@ -77,28 +80,31 @@ export const suite = {
                 reject(new Error('multicast recv timeout'))
             }, 5000)
 
+            const from = allocSockaddrStorage()
             sock.set_on_event(rx, (event: { lNetworkEvents: number; iErrorCode: number[] }) => {
                 if (!(event.lNetworkEvents & FdEvent.FD_READ)) return
-                const got = sock.recvfrom(rx, new ArrayBuffer(64))
-                if (got === null) {
+                from.reset()
+                const got = sock.recvfrom(rx, new ArrayBuffer(64), 0, from.storage.ptr, from.len.ptr)
+                if (got < 0) {
                     os.clearTimeout(timeoutId)
                     sock.closesocket(tx)
                     sock.closesocket(rx)
                     t.fail++
-                    reject(new Error('recvfrom null (err=' + sock.last_error() + ')'))
+                    reject(new Error('recvfrom error (err=' + sock.last_error() + ')'))
                     return
                 }
-                if (got.bytes === 0) return // 暂无数据，等下次 FD_READ
+                if (got === 0) return // 暂无数据，等下次 FD_READ
+                const src = decodeSockaddr(from.storage.slice(0, from.actual()))
                 os.clearTimeout(timeoutId)
                 sock.closesocket(tx)
                 sock.closesocket(rx)
-                t.check('recvfrom bytes = ' + MSG.length, MSG.length, got.bytes)
-                t.checkTrue('recvfrom addr non-empty', got.addr.length > 0)
-                t.checkTrue('recvfrom port > 0', got.port > 0)
-                if (got.bytes === MSG.length && got.addr.length > 0 && got.port > 0)
+                t.check('recvfrom bytes = ' + MSG.length, MSG.length, got)
+                t.checkTrue('recvfrom addr non-empty', src !== null && src.addr.length > 0)
+                t.checkTrue('recvfrom port > 0', src !== null && src.port > 0)
+                if (got === MSG.length && src !== null && src.addr.length > 0 && src.port > 0)
                     resolve()
                 else
-                    reject(new Error('recvfrom mismatch: ' + JSON.stringify(got)))
+                    reject(new Error('recvfrom mismatch: bytes=' + got + ' src=' + JSON.stringify(src)))
             })
         })
     }

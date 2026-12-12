@@ -3,6 +3,7 @@ import * as sock from 'sock'
 import { HeadersImpl, RequestImpl, ResponseImpl, _readStream } from './http-common.js'
 import { AbortController } from './abort.js'
 import { FdEvent } from '../constants'
+import { makeSockaddr, decodeSockaddr, allocSockaddrStorage } from './sockaddr.js'
 
 type SockHandle = import('sock').SockHandle
 
@@ -341,15 +342,19 @@ export class HttpServer {
     /** Actual bound address, or null if not listening. */
     address(): { addr: string; port: number } | null {
         if (this.serverSock === null) return null
-        return sock.getsockname(this.serverSock)
+        const out = allocSockaddrStorage()
+        if (sock.getsockname(this.serverSock, out.storage.ptr, out.len.ptr) !== 0) return null
+        return decodeSockaddr(out.storage.slice(0, out.actual()))
     }
 
     /** Bind and start listening. Returns 0 on success, -1 on failure. */
     listen(port: number, host?: string, backlog?: number): number {
         if (this.serverSock !== null) return -1
-        const s = sock.socket()
+        const bindHost = (host && host.length > 0) ? host : '0.0.0.0'
+        const sa = makeSockaddr(bindHost, port)
+        const s = sock.socket(sa.family)
         if (s < 0) return -1
-        if (sock.bind(s, host ?? null, port) !== 0) { sock.closesocket(s); return -1 }
+        if (sock.bind(s, sa.ptr, sa.len) !== 0) { sock.closesocket(s); return -1 }
         if (sock.listen(s, backlog ?? 64) !== 0) { sock.closesocket(s); return -1 }
         this.serverSock = s
         sock.set_on_event(s, (event: NetEvent) => {
@@ -370,9 +375,9 @@ export class HttpServer {
         if (this.closed || this.serverSock === null) return
         while (true) {
             const ac = sock.accept(this.serverSock)
-            if (!ac) break
+            if (ac === null) break
             const c: Conn = {
-                sock: ac.handle,
+                sock: ac,
                 parts: [],
                 partsLen: 0,
                 current: null,

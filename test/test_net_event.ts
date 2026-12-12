@@ -2,6 +2,7 @@ import * as sock from "sock"
 import * as os from "os"
 import { Tester } from './test_helper.js'
 import { FdEvent } from '../constants'
+import { makeSockaddr } from '../lib/sockaddr.js'
 
 interface WSAEvent {
     lNetworkEvents: number;
@@ -12,7 +13,8 @@ export const suite = {
     name: 'net-event',
     run: async (t: Tester): Promise<void> => {
         await new Promise<void>((resolve, reject) => {
-            const s = sock.socket()
+            const sa = makeSockaddr('127.0.0.1', 18923)
+            const s = sock.socket(sa.family)
             if (s === null || s < 0) { t.fail++; reject(new Error('socket() failed')); return }
 
             var connected = false, gotData = false
@@ -50,7 +52,7 @@ export const suite = {
                     else reject(new Error('test incomplete'))
                 }
             })
-            sock.connect(s, '127.0.0.1', 18923)
+            sock.connect(s, sa.ptr, sa.len)
         })
     }
 }

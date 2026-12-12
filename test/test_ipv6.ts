@@ -5,6 +5,7 @@ import '../lib/fetch.js'
 import '../lib/websocket.js'
 import { Tester } from './test_helper.js'
 import { FdEvent } from '../constants'
+import { makeSockaddr } from '../lib/sockaddr.js'
 
 const HTTP_PORT = 18923
 const HTTPS_PORT = 18924
@@ -27,7 +28,8 @@ export const suite = {
         // ── 2. Raw socket IPv6 ──
         t.section('raw socket ::1 HTTP GET')
         await new Promise<void>((resolve, reject) => {
-            const s = sock.socket()
+            const sa = makeSockaddr('::1', HTTP_PORT)
+            const s = sock.socket(sa.family)
             if (s === null || s < 0) { t.fail++; reject(new Error('socket() failed')); return }
 
             let connected = false, gotData = false
@@ -56,7 +58,7 @@ export const suite = {
                     else reject(new Error('test incomplete'))
                 }
             })
-            sock.connect(s, '::1', HTTP_PORT)
+            sock.connect(s, sa.ptr, sa.len)
         })
 
         // ── 3. fetch HTTP IPv6 ──
