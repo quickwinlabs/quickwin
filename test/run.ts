@@ -42,6 +42,7 @@ const suiteDefs = [
     { name: 'gdi-draw',          file: './test_gdi_draw.js',         tags: [] },
     { name: 'registry',          file: './test_registry.js',         tags: [] },
     { name: 'files',             file: './test_files.js',            tags: [] },
+    { name: 'getenv-unicode',    file: './test_getenv_unicode.js',   tags: [] },
     { name: 'printer',           file: './test_printer.js',          tags: [] },
     { name: 'sysinfo',           file: './test_sysinfo.js',          tags: [] },
     { name: 'proc',              file: './test_proc.js',             tags: [] },

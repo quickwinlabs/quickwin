@@ -207,13 +207,13 @@ declare module "std" {
     function strerror(errno: number): string;
     /** Manually invoke the cycle removal algorithm. The cycle removal algorithm is automatically started when needed, so this function is useful in case of specific memory constraints or for testing. */
     function gc(): void;
-    /** Return the value of the environment variable `name` or `undefined` if it is not defined. */
+    /** Return the value of the environment variable `name` or `undefined` if it is not defined. Windows 下按 UTF-8 返回，非 ASCII（中文等）正确。 */
     function getenv(name: string): string | undefined;
-    /** Set the value of the environment variable `name` to the string `value`. */
+    /** Set the value of the environment variable `name` to the string `value`. Windows 下按 UTF-8 写入，非 ASCII（中文等）正确。 */
     function setenv(name: string, value: string): void;
     /** Delete the environment variable `name`. */
     function unsetenv(name: string): void;
-    /** Return an object containing the environment variables as key-value pairs. */
+    /** Return an object containing the environment variables as key-value pairs. Windows 下键值均按 UTF-8，非 ASCII（中文等）正确。 */
     function getenviron(): Record<string, string>;
     /** Download `url` using the curl command line utility. */
     function urlGet(url: string, options?: UrlGetOptions): string | ArrayBuffer | UrlGetFullResult | null;

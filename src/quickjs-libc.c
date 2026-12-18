@@ -69,6 +69,54 @@ static FILE *fopen_utf8(const char *filename, const char *mode)
     MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 8);
     return _wfopen(wpath, wmode);
 }
+
+/* UTF-8 → 宽字符（新分配，调用方 free）；失败返回 NULL */
+static wchar_t *utf8_to_wide_alloc(const char *s)
+{
+    int n;
+    wchar_t *w;
+    if (!s)
+        return NULL;
+    n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (n <= 0)
+        return NULL;
+    w = malloc((size_t)n * sizeof(wchar_t));
+    if (!w)
+        return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n) <= 0) {
+        free(w);
+        return NULL;
+    }
+    return w;
+}
+
+/* 宽字符 → UTF-8（新分配，含结尾 NUL，调用方 free）；失败返回 NULL。
+   len 为字符数；len < 0 表示按 NUL 结尾处理。 */
+static char *wide_to_utf8_alloc_n(const wchar_t *w, int len)
+{
+    int n;
+    char *s;
+    if (!w)
+        return NULL;
+    n = WideCharToMultiByte(CP_UTF8, 0, w, len, NULL, 0, NULL, NULL);
+    if (n <= 0)
+        return NULL;
+    s = malloc((size_t)n + (len < 0 ? 0 : 1));
+    if (!s)
+        return NULL;
+    if (WideCharToMultiByte(CP_UTF8, 0, w, len, s, n, NULL, NULL) <= 0) {
+        free(s);
+        return NULL;
+    }
+    if (len >= 0)
+        s[n] = '\0';
+    return s;
+}
+
+static char *wide_to_utf8_alloc(const wchar_t *w)
+{
+    return wide_to_utf8_alloc_n(w, -1);
+}
 #else
 #define fopen_utf8 fopen
 #endif
@@ -805,37 +853,82 @@ static JSValue js_std_exit(JSContext *ctx, JSValueConst this_val,
 static JSValue js_std_getenv(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
 {
-    const char *name, *str;
+    const char *name;
     name = JS_ToCString(ctx, argv[0]);
     if (!name)
         return JS_EXCEPTION;
-    str = getenv(name);
-    JS_FreeCString(ctx, name);
-    if (!str)
-        return JS_UNDEFINED;
-    else
+#if defined(_WIN32)
+    {
+        JSValue ret = JS_UNDEFINED;
+        wchar_t *wname = utf8_to_wide_alloc(name);
+        if (wname) {
+            DWORD need;
+            SetLastError(ERROR_SUCCESS);
+            need = GetEnvironmentVariableW(wname, NULL, 0);
+            if (need == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+                /* not set → undefined */
+            } else {
+                wchar_t *buf;
+                if (need == 0)
+                    need = 1; /* set but empty */
+                buf = malloc((size_t)need * sizeof(wchar_t));
+                if (buf) {
+                    DWORD got;
+                    buf[0] = L'\0';
+                    SetLastError(ERROR_SUCCESS);
+                    got = GetEnvironmentVariableW(wname, buf, need);
+                    if ((got > 0 || GetLastError() == ERROR_SUCCESS) &&
+                        got < need) {
+                        char *utf8 = wide_to_utf8_alloc(buf);
+                        if (utf8) {
+                            ret = JS_NewString(ctx, utf8);
+                            free(utf8);
+                        }
+                    }
+                    free(buf);
+                }
+            }
+            free(wname);
+        }
+        JS_FreeCString(ctx, name);
+        return ret;
+    }
+#else
+    {
+        const char *str = getenv(name);
+        JS_FreeCString(ctx, name);
+        if (!str)
+            return JS_UNDEFINED;
         return JS_NewString(ctx, str);
+    }
+#endif
 }
 
 #if defined(_WIN32)
 static void setenv(const char *name, const char *value, int overwrite)
 {
-    char *str;
-    size_t name_len, value_len;
-    name_len = strlen(name);
-    value_len = strlen(value);
-    str = malloc(name_len + 1 + value_len + 1);
-    memcpy(str, name, name_len);
-    str[name_len] = '=';
-    memcpy(str + name_len + 1, value, value_len);
-    str[name_len + 1 + value_len] = '\0';
-    _putenv(str);
-    free(str);
+    wchar_t *wname, *wvalue;
+    (void)overwrite;
+    wname = utf8_to_wide_alloc(name);
+    if (!wname)
+        return;
+    wvalue = utf8_to_wide_alloc(value);
+    if (!wvalue) {
+        free(wname);
+        return;
+    }
+    SetEnvironmentVariableW(wname, wvalue);
+    free(wvalue);
+    free(wname);
 }
 
 static void unsetenv(const char *name)
 {
-    setenv(name, "", TRUE);
+    wchar_t *wname = utf8_to_wide_alloc(name);
+    if (wname) {
+        SetEnvironmentVariableW(wname, NULL);
+        free(wname);
+    }
 }
 #endif /* _WIN32 */
 
@@ -874,38 +967,81 @@ static JSValue js_std_unsetenv(JSContext *ctx, JSValueConst this_val,
 static JSValue js_std_getenviron(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
-    char **envp;
-    const char *name, *p, *value;
     JSValue obj;
-    uint32_t idx;
-    size_t name_len;
-    JSAtom atom;
-    int ret;
 
     obj = JS_NewObject(ctx);
     if (JS_IsException(obj))
         return JS_EXCEPTION;
-    envp = environ;
-    for(idx = 0; envp[idx] != NULL; idx++) {
-        name = envp[idx];
-        p = strchr(name, '=');
-        name_len = p - name;
-        if (!p)
-            continue;
-        value = p + 1;
-        atom = JS_NewAtomLen(ctx, name, name_len);
-        if (atom == JS_ATOM_NULL)
-            goto fail;
-        ret = JS_DefinePropertyValue(ctx, obj, atom, JS_NewString(ctx, value),
-                                     JS_PROP_C_W_E);
-        JS_FreeAtom(ctx, atom);
-        if (ret < 0)
-            goto fail;
+#if defined(_WIN32)
+    {
+        wchar_t *env = GetEnvironmentStringsW();
+        wchar_t *p;
+        if (!env) {
+            JS_FreeValue(ctx, obj);
+            return JS_ThrowInternalError(ctx, "GetEnvironmentStringsW failed");
+        }
+        p = env;
+        while (*p) {
+            wchar_t *eq = wcschr(p, L'=');
+            /* 空变量名是 =C:=C:\... 之类的伪变量，跳过 */
+            if (eq && eq != p) {
+                char *name8 = wide_to_utf8_alloc_n(p, (int)(eq - p));
+                char *value8 = wide_to_utf8_alloc(eq + 1);
+                if (name8 && value8) {
+                    JSAtom atom = JS_NewAtom(ctx, name8);
+                    if (atom != JS_ATOM_NULL) {
+                        int ret = JS_DefinePropertyValue(ctx, obj, atom,
+                                JS_NewString(ctx, value8), JS_PROP_C_W_E);
+                        JS_FreeAtom(ctx, atom);
+                        if (ret < 0) {
+                            free(name8);
+                            free(value8);
+                            FreeEnvironmentStringsW(env);
+                            JS_FreeValue(ctx, obj);
+                            return JS_EXCEPTION;
+                        }
+                    }
+                }
+                free(name8);
+                free(value8);
+            }
+            p += wcslen(p) + 1;
+        }
+        FreeEnvironmentStringsW(env);
     }
     return obj;
- fail:
-    JS_FreeValue(ctx, obj);
-    return JS_EXCEPTION;
+#else
+    {
+        char **envp;
+        const char *name, *p, *value;
+        uint32_t idx;
+        size_t name_len;
+        JSAtom atom;
+        int ret;
+
+        envp = environ;
+        for(idx = 0; envp[idx] != NULL; idx++) {
+            name = envp[idx];
+            p = strchr(name, '=');
+            name_len = p - name;
+            if (!p)
+                continue;
+            value = p + 1;
+            atom = JS_NewAtomLen(ctx, name, name_len);
+            if (atom == JS_ATOM_NULL)
+                goto fail;
+            ret = JS_DefinePropertyValue(ctx, obj, atom, JS_NewString(ctx, value),
+                                         JS_PROP_C_W_E);
+            JS_FreeAtom(ctx, atom);
+            if (ret < 0)
+                goto fail;
+        }
+        return obj;
+     fail:
+        JS_FreeValue(ctx, obj);
+        return JS_EXCEPTION;
+    }
+#endif
 }
 
 static JSValue js_std_gc(JSContext *ctx, JSValueConst this_val,
