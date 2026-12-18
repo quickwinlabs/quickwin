@@ -450,6 +450,7 @@ npm-pkg: js wasm
 	cp quickwin.d.ts constants.ts tsconfig.json package.json README.md README.en.md $(NPM_PKG_DIR)/
 	mkdir -p $(NPM_PKG_DIR)/docs/usage
 	cp -r docs/usage/. $(NPM_PKG_DIR)/docs/usage/
+	@node scripts/changelog.ts $(NPM_PKG_DIR)/CHANGELOG.md
 	cp $(BUILD_DIR)/$(TARGET_NAME) $(BUILD_DIR)/$(TARGET_NAME_32) $(BUILD_DIR)/$(TARGET_NOWASM) $(BUILD_DIR)/$(TARGET_NOWASM_32) $(NPM_PKG_DIR)/
 	cp $(BUILD_DIR)/main.js $(NPM_PKG_DIR)/main.js
 	@echo "npm package created at $(NPM_PKG_DIR)"
