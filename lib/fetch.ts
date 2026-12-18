@@ -1,8 +1,8 @@
 import * as sock from 'sock'
 import * as wolfssl from 'wolfssl'
 import * as brotli from 'brotli'
-import * as os from 'os'
 import * as std from 'std'
+import { readdir, remove } from './fs.js'
 // 裸导入只为声明面：Request/Response 等全局由 http-common 的 declare global 提供，
 // 若不带这条，emit 出的 fetch.d.ts 只剩 declare global、消费者拿不到那些类型
 import './http-common.js'
@@ -644,7 +644,7 @@ globalThis.fetch = fetch
 export function cleanCache(seconds?: number): number {
     const dir = __httpCache__.dir
     if (!dir) return 0
-    const [names, err] = os.readdir(dir)
+    const { names, err } = readdir(dir)
     if (err !== 0) return 0
 
     const now = Math.floor(Date.now() / 1000)
@@ -675,9 +675,9 @@ export function cleanCache(seconds?: number): number {
             }
         }
 
-        os.remove(path)
+        remove(path)
         if (isMeta) {
-            os.remove(path.slice(0, -5) + '.body')
+            remove(path.slice(0, -5) + '.body')
             removed++
         }
     }

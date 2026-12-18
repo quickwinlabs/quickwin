@@ -16,6 +16,7 @@ import {
 } from '../../lib/windows/gdi32.js'
 import { BITMAPFILEHEADER, BITMAPINFOHEADER, DEVMODEW, INPUT, POINT, PROCESS_INFORMATION, RECT, STARTUPINFOW } from '../../lib/windows/structs.js'
 import { CloseHandle, CreateProcess, GetLastError, GetSystemDirectory, MoveFileEx } from '../../lib/windows/kernel32.js'
+import { mkdir } from '../../lib/fs.js'
 import { listTrayIcons, probeTrayIcon, listTrayIconsUia, isWin11 } from '@quickwinlabs/tray-list'
 import { ChangeDisplayFlag, ColorUse, DisplayModeField, DisplayChangeResult, EnumDisplaySetting, MoveFileFlag, ProcessCreationFlag, ShowWindowCmd, SysMetrics, WindowStyle } from '../../constants'
 
@@ -859,8 +860,8 @@ function vkOf(key: unknown): number {
 // SendInput 的 <INPUT>ptr encoder 值域即本类型的普通数组，tsc 逐元素校验）
 type InputEl = Parameters<typeof INPUT.encode>[0]
 
-// /upload mkdir=1 的父目录逐层创建：引擎 os.mkdir 单层且失败即 throw（无 unlink、
-// 无 errno 区分），"已存在"与"真失败"不可辨，统一吞掉——目标是让写入尝试自己说话。
+// /upload mkdir=1 的父目录逐层创建：mkdir 单层且不抛（已存在/失败都返回 false，
+// 不区分——目标是让写入尝试自己说话）。
 // 支持盘符/相对路径；UNC（\\srv\share\...）未适配（execd 场景以本地盘与映射盘为主）。
 function mkdirParents(dest: string): void {
     const segs = dest.replace(/\//g, '\\').split('\\')
@@ -868,7 +869,7 @@ function mkdirParents(dest: string): void {
     for (let i = 0; i < segs.length - 1; i++) {   // 末段是文件名，不建
         acc = acc === '' ? segs[i]! : acc + '\\' + segs[i]!
         if (acc === '' || /^[A-Za-z]:$/.test(acc)) continue   // UNC 首空段 / 盘符跳过
-        try { os.mkdir(acc) } catch { /* 已存在（或真失败，由后续 open/write 报）*/ }
+        mkdir(acc)
     }
 }
 

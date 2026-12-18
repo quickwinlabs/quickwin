@@ -107,72 +107,26 @@ declare module "std" {
         seek(offset: number | bigint, whence: number): number;
         /** Return the current file position. */
         tell(): number;
-        /** Return the current file position as a bigint. */
-        tello(): bigint;
-        /** Return true if end of file. */
-        eof(): boolean;
         /** Return the associated OS handle. */
         fileno(): import("os").Fd;
-        /** Return true if there was an error. */
-        error(): boolean;
-        /** Clear the error indication. */
-        clearerr(): void;
         /** Read `length` bytes from the file to the ArrayBuffer `buffer` at byte position `position` (wrapper to the libc `fread`). */
         read(buffer: ArrayBuffer, position: number, length: number): number;
         /** Write `length` bytes to the file from the ArrayBuffer `buffer` at byte position `position` (wrapper to the libc `fwrite`). */
         write(buffer: ArrayBuffer, position: number, length: number): number;
-        /** Return the next line from the file, assuming UTF-8 encoding, excluding the trailing line feed. */
-        getline(): string | null;
         /** Read `max_size` bytes from the file and return them as a string assuming UTF-8 encoding. If `max_size` is not present, the file is read up its end. */
         readAsString(max_size?: number): string | null;
-        /** Return the next byte from the file. Return -1 if the end of file is reached. */
-        getByte(): number;
-        /** Write one byte to the file. */
-        putByte(c: number): void;
-    }
-
-    interface UrlGetOptions {
-        /** Boolean (default = false). If true, the response is an ArrayBuffer instead of a string. */
-        binary?: boolean;
-        /** Boolean (default = false). If true, return the an object contains the properties `response`, `responseHeaders`, `status`. */
-        full?: boolean;
-    }
-
-    interface UrlGetFullResult {
-        response: string | ArrayBuffer | null;
-        responseHeaders: string;
-        status: number;
-    }
-
-    interface EvalScriptOptions {
-        /** Boolean (default = false). If true, error backtraces do not list the stack frames below the evalScript. */
-        backtrace_barrier?: boolean;
-        /** Boolean (default = false). If true, `await` is accepted in the script and a promise is returned. */
-        async?: boolean;
     }
 
     /** Exit the process. */
     function exit(n: number): never;
-    /** Evaluate the string `str` as a script (global eval). */
-    function evalScript(str: string, options?: EvalScriptOptions): unknown;
-    /** Evaluate the file `filename` as a script (global eval). */
-    function loadScript(filename: string): unknown;
     /** Load the file `filename` and return it as a string assuming UTF-8 encoding. Return `null` in case of I/O error. */
     function loadFile(filename: string): string | null;
     /** Open a file (wrapper to the libc `fopen()`). Return the FILE object or `null` in case of I/O error. If `errorObj` is not undefined, set its `errno` property to the error code or to 0 if no error occured. */
     function open(filename: string, flags: string, errorObj?: { errno: number }): FILE | null;
     /** Open a process by creating a pipe (wrapper to the libc `popen()`). Return the FILE object or `null` in case of I/O error. If `errorObj` is not undefined, set its `errno` property to the error code or to 0 if no error occured. */
     function popen(command: string, flags: string, errorObj?: { errno: number }): FILE | null;
-    /** Open a file from a file handle (wrapper to the libc `fdopen()`). Return the FILE object or `null` in case of I/O error. If `errorObj` is not undefined, set its `errno` property to the error code or to 0 if no error occured. */
-    function fdopen(fd: number, flags: string, errorObj?: { errno: number }): FILE | null;
-    /** Open a temporary file. Return the FILE object or `null` in case of I/O error. If `errorObj` is not undefined, set its `errno` property to the error code or to 0 if no error occured. */
-    function tmpfile(errorObj?: { errno: number }): FILE | null;
-    /** Equivalent to `std.out.puts(str)`. */
-    function puts(str: string): void;
     /** Equivalent to `std.out.printf(fmt, ...args)`. */
     function printf(fmt: string, ...args: unknown[]): void;
-    /** Equivalent to the libc sprintf(). */
-    function sprintf(fmt: string, ...args: unknown[]): string;
 
     /** Wrappers to the libc file `stdout`. */
     const out: FILE;
@@ -202,9 +156,6 @@ declare module "std" {
      * Extensions: comments, unquoted properties, trailing comma, single quoted strings, hex/octal/binary integers, NaN, Infinity, etc.
      */
     function parseExtJSON(str: string): unknown;
-    function __printObject(val: unknown): void;
-    /** Return a string that describes the error `errno`. */
-    function strerror(errno: number): string;
     /** Manually invoke the cycle removal algorithm. The cycle removal algorithm is automatically started when needed, so this function is useful in case of specific memory constraints or for testing. */
     function gc(): void;
     /** Return the value of the environment variable `name` or `undefined` if it is not defined. Windows 下按 UTF-8 返回，非 ASCII（中文等）正确。 */
@@ -215,8 +166,6 @@ declare module "std" {
     function unsetenv(name: string): void;
     /** Return an object containing the environment variables as key-value pairs. Windows 下键值均按 UTF-8，非 ASCII（中文等）正确。 */
     function getenviron(): Record<string, string>;
-    /** Download `url` using the curl command line utility. */
-    function urlGet(url: string, options?: UrlGetOptions): string | ArrayBuffer | UrlGetFullResult | null;
 
     /** Constants for seek(). */
     const SEEK_SET: number;
@@ -232,21 +181,6 @@ declare module "std" {
 
 declare module "os" {
     type Fd = number & { readonly __brand: unique symbol };
-
-    interface StatResult {
-        dev: number;
-        ino: number;
-        mode: number;
-        nlink: number;
-        uid: number;
-        gid: number;
-        rdev: number;
-        size: number;
-        blocks: number;
-        atime: number;
-        mtime: number;
-        ctime: number;
-    }
 
     /** Open a file. Return a handle or < 0 if error. */
     function open(filename: string, flags: number, mode?: number): Fd | null;
@@ -264,24 +198,6 @@ declare module "os" {
     function ttyGetWinSize(fd: Fd): [number, number] | null;
     /** Set the TTY in raw mode. */
     function ttySetRaw(fd: Fd): void;
-    /** Remove a file. Return 0 if OK or `-errno`. */
-    function remove(filename: string): number;
-    /** Rename a file. Return 0 if OK or `-errno`. */
-    function rename(oldname: string, newname: string): number;
-    /** Return `[str, err]` where `str` is the canonicalized absolute pathname of `path` and `err` the error code. */
-    function realpath(path: string): [string, number];
-    /** Return `[str, err]` where `str` is the current working directory and `err` the error code. */
-    function getcwd(): [string, number];
-    /** Change the current directory. Return 0 if OK or `-errno`. */
-    function chdir(path: string): number;
-    /** Create a directory at `path`. Return 0 if OK or `-errno`. */
-    function mkdir(path: string, mode?: number): number;
-    /** Return `[obj, err]` where `obj` is an object containing the file status of `path`. `err` is the error code. */
-    function stat(path: string): [StatResult, number];
-    /** Change the access and modification times of the file `path`. The times are specified in milliseconds since 1970. Return 0 if OK or `-errno`. */
-    function utimes(path: string, atime: number, mtime: number): number;
-    /** Return `[array, err]` where `array` is an array of strings containing the filenames of the directory `path`. `err` is the error code. */
-    function readdir(path: string): [string[], number];
     /** Add a read handler to the file handle `fd`. `func` is called each time there is data pending for `fd`. A single read handler per file handle is supported. Use `func = null` to remove the handler. */
     function setReadHandler(fd: Fd, func: (() => void) | null): void;
     /** Add a write handler to the file handle `fd`. `func` is called each time data can be written to `fd`. A single write handler per file handle is supported. Use `func = null` to remove the handler. */
@@ -292,8 +208,6 @@ declare module "os" {
     function sleep(delay_ms: number): void;
     /** Asynchronouse sleep during `delay_ms` milliseconds. Returns a promise. */
     function sleepAsync(delay_ms: number): Promise<void>;
-    /** Return a timestamp in milliseconds with more precision than `Date.now()`. */
-    function now(): number;
     type TimerId = number & { readonly __brand: unique symbol };
     /** Call the function `func` after `delay` ms. Return a handle to the timer. */
     function setTimeout(func: () => void, delay: number): TimerId;
@@ -321,13 +235,6 @@ declare module "os" {
     const SIGSEGV: number;
     const SIGTERM: number;
 
-    /** Constants to interpret the `mode` property returned by `stat()`. They have the same value as in the C system header `sys/stat.h`. */
-    const S_IFMT: number;
-    const S_IFIFO: number;
-    const S_IFCHR: number;
-    const S_IFDIR: number;
-    const S_IFBLK: number;
-    const S_IFREG: number;
 
     class Worker {
         /** Constructor to create a new thread (worker) with an API close to the `WebWorkers`. `module_filename` is a file path, `http(s)://` URL, or `data:text/javascript;base64,...` URL executed in the newly created thread. */

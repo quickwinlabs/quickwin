@@ -1,5 +1,5 @@
 import * as std from 'std'
-import * as os from 'os'
+import { readdir } from '../lib/fs.js'
 import { Tester } from './test_helper.js'
 import { parseIni } from '../lib/cache-utils.js'
 
@@ -32,7 +32,7 @@ export const suite = {
         const cacheDir = getCacheDir()
 
         t.section('list cache before')
-        const [before, err] = os.readdir(cacheDir)
+        const { names: before, err } = readdir(cacheDir)
         if (err !== 0) {
             std.printf('  cache dir: %s (error %d, will be created on first request)\n', cacheDir, err)
         }
@@ -51,7 +51,7 @@ export const suite = {
         assert('left-pad works', mod.default('hello', 8) === '   hello')
 
         t.section('check cache')
-        const [after, err2] = os.readdir(cacheDir)
+        const { names: after, err: err2 } = readdir(cacheDir)
         assert('cache dir readable', err2 === 0)
         if (err2 !== 0) return
         assert('cache has body files', after.some(function(f: string) { return f.endsWith('.body') }))

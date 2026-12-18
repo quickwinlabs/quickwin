@@ -1,6 +1,7 @@
 import { cleanCache } from '../lib/fetch.js'
 import * as std from 'std'
 import * as os from 'os'
+import { remove, mkdir } from '../lib/fs.js'
 import { Tester } from './test_helper.js'
 import { parseIni, toIni } from '../lib/cache-utils.js'
 
@@ -208,7 +209,7 @@ export const suite = {
         assert('missing-body setup fetch ok', m1.ok)
         await m1.text()
         const missKey = __httpCache__.cacheKey(missUrl)
-        os.remove(cacheDir + '/' + missKey + '.body')
+        remove(cacheDir + '/' + missKey + '.body')
         const m2 = await fetch(missUrl)
         assert('fetch after body loss is 200 (not 304)', m2.ok && m2.status === 200)
         const m2Body = await m2.text()
@@ -219,7 +220,7 @@ export const suite = {
         const origDir = __httpCache__.dir
         assert('dir is non-empty string', typeof origDir === 'string' && origDir.length > 0)
         const subDir = origDir + '/sub'
-        os.mkdir(subDir)
+        mkdir(subDir)
         const dirUrl = 'https://test.local/dir-test'
         const dirIni = toIni({}, {
             url: dirUrl, storedAt: String(Math.floor(Date.now() / 1000)),
@@ -237,8 +238,8 @@ export const suite = {
         assert('dir restored to default', __httpCache__.dir === origDir)
         assert('entry gone after restoring dir', __httpCache__.readMeta(dirUrl) === null)
         const dirKey = __httpCache__.cacheKey(dirUrl)
-        os.remove(subDir + '/' + dirKey + '.meta')
-        os.remove(subDir + '/' + dirKey + '.body')
+        remove(subDir + '/' + dirKey + '.meta')
+        remove(subDir + '/' + dirKey + '.body')
 
         t.section('cleanCache(seconds): expired and untouched entries')
         const nowSec = Math.floor(Date.now() / 1000)
