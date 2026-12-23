@@ -88,6 +88,16 @@ QEMU 以 `-daemonize` 后台运行、`-display none` 隐藏窗口，测试全程
 | XP | **8005** → guest 8080 | 800x + 5 = XP |
 | Win11 | **8011** → guest 8080 | 800x + 11 = Win11 |
 
+**跑常驻 / 后台程序用 `/spawn`**（`/exec` 会一直等进程退出，断连还把整棵进程树 `taskkill`）：
+
+```bash
+# Win7（被测应用、GUI demo 用这个，不挂起客户端）
+curl -X POST http://localhost:8007/spawn \
+    -H "Content-Type: application/json" \
+    -d '{"cmd":"Z:\\quickwin\\app.exe"}'
+# → {"pid":1844}
+```
+
 ```bash
 # Win7
 curl -X POST http://localhost:8007/exec \
