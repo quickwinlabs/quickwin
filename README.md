@@ -4,7 +4,7 @@
 
 Windows 平台上的 QuickJS 运行时，支持原生 GUI、网络、WASM、FFI 等能力。
 
-支持 Windows XP+（32/64 位），保持最小二进制体积（约 1.5MB）。32 位构建已在 QEMU Windows XP 虚拟机中通过 CI 测试。
+支持 Windows XP+（32/64 位），保持最小二进制体积（约 1.1MB）。32 位构建已在 QEMU Windows XP 虚拟机中通过 CI 测试。
 
 ## 快速开始
 
@@ -188,7 +188,7 @@ podman exec quickwin-dev bash -lc 'cd /workspace && make js && make cc64 && make
 | `make cc64` | 交叉编译 x86_64 → `_build/qwin.exe`（默认目标，`BUILD=fast`） |
 | `make cc32` | 交叉编译 i686/XP → `_build/qwin-x86.exe` |
 | `make cc64-nowasm` / `cc32-nowasm` | 无 WASM/WAMR 版 |
-| `BUILD=fast\|small\|debug` | 构建 flavor：`make cc64 BUILD=small` = `-Os`+LTO（约 1.5MB，CI 用） |
+| `BUILD=fast\|small\|debug` | 构建 flavor：`make cc64 BUILD=small` = `-Os`+LTO（约 1.1MB，CI 用） |
 | `make js` | 通过 tsc 编译 TypeScript |
 | `make wasm` | 编译 `test/*.wat` → WASM fixtures |
 | `make test` | 运行全部测试 |

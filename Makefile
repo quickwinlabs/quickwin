@@ -29,9 +29,24 @@ else
   LIBBROTLICOMMON = -lbrotlicommon
 endif
 
+# objcopy 按目标架构把二进制转成 PE 目标文件（符号 _binary_*_start/_end）
+ifeq ($(ARCH_TAG),ia32)
+  OBJCOPY_FMT = pe-i386
+  OBJCOPY_BFD = i386
+else
+  OBJCOPY_FMT = pe-x86-64
+  OBJCOPY_BFD = i386:x86-64
+endif
+
 CC = $(CC64)
 CXX = $(CXX64)
 WINDRES = $(WRES64)
+# objcopy：交叉构建从 $(CC) 推前缀；本机构建（CROSS=0）直接用 PATH 里的 objcopy
+ifeq ($(CROSS),1)
+OBJCOPY = $(patsubst %-gcc,%-objcopy,$(CC))
+else
+OBJCOPY = objcopy
+endif
 MSYS2_PREFIX ?= $(SYSROOT64)
 
 # flavor: fast（默认，开发快编）| small（发行，-Os+LTO 小体积）| debug（排错）
@@ -41,8 +56,10 @@ BUILD_DIR = _build
 ifeq ($(BUILD), debug)
     CFLAGS = -I./deps/quickjs -I$(MSYS2_PREFIX)/include -g -O0 -DDEBUG
 else ifeq ($(BUILD), small)
+    # release：-Os+LTO，去掉 unwind 表（省 x86 .eh_frame / x64 .xdata；纯 C 无栈回溯需求）
     CFLAGS = -I./deps/quickjs -I$(MSYS2_PREFIX)/include -DNDEBUG \
-             -Os -flto -fdata-sections -ffunction-sections
+             -Os -flto -fdata-sections -ffunction-sections \
+             -fno-asynchronous-unwind-tables -fno-unwind-tables
 else
     CFLAGS = -I./deps/quickjs -I$(MSYS2_PREFIX)/include -DNDEBUG \
              -fdata-sections -ffunction-sections
@@ -51,7 +68,10 @@ endif
 CFLAGS += -D_WIN32_WINNT=0x0501
 CFLAGS += -Ideps
 CFLAGS += -I$(BUILD_DIR)
+# 泄漏/GC 统计仅开发构建保留，release 不编进 exe
+ifneq ($(BUILD),small)
 CFLAGS += -DDUMP_GC -DDUMP_LEAKS
+endif
 CFLAGS += -Wall -Wextra
 
 WAMR_DIR = deps/wamr
@@ -99,6 +119,9 @@ BROTLI_DIR = deps/brotli
 BROTLI_BUILD_DIR = $(DEPS_BUILD)/brotli-build
 BROTLI_LIB = $(DEPS_LIB)/libbrotlidec.a
 BROTLI_COMMON_LIB = $(DEPS_LIB)/libbrotlicommon.a
+# 静态字典以「不含字典的 brotli 流」内嵌（约 51KB vs 122KB 明文），
+# 启动时解压注入；配 -DBROTLI_EXTERNAL_DICTIONARY_DATA 编 brotli。
+BROTLI_DICT_BR = $(BROTLI_DIR)/c/common/dictionary.bin.br
 
 ifeq ($(CROSS),1)
 CROSS_BUILD_LIBS = $(BROTLI_LIB) $(BROTLI_COMMON_LIB)
@@ -117,13 +140,16 @@ else
 endif
 CFLAGS += $(WOLFSSL_INC)
 CFLAGS += -I$(BROTLI_DIR)/c/include
+CFLAGS += -I$(BROTLI_DIR)/c/common
 
 LDFLAGS = -L$(MSYS2_PREFIX)/lib -static
 ifneq ($(BUILD), debug)
   ifeq ($(BUILD), small)
     LDFLAGS += -flto
   endif
-    LDFLAGS += -Wl,--gc-sections -mwindows
+  # 链接期 strip（-s）+ 时间戳归零：post-link `strip` 会把 PE TimeDateStamp
+  # 写成当前时间，令 --no-insert-timestamp 失效；挪进链接器后同一源码可产出字节一致的 exe。
+  LDFLAGS += -Wl,--gc-sections -mwindows -Wl,-s -Wl,--no-insert-timestamp
 endif
 LIBS = $(LIBBROTLIDEC) $(LIBBROTLICOMMON) $(WOLFSSL_LIB) -lws2_32 -lbcrypt -lcrypt32 -lm -luser32 -lgdi32 -lcomctl32 -lntdll -lshell32 -lwininet
 
@@ -141,6 +167,7 @@ TYPES_DIR = $(BUILD_DIR)/types
 # deps（wolfssl/brotli/ffi）不依赖 NO_WASM 与 BUILD，继续共享 VARIANT 目录。
 OBJ_DIR = $(BUILD_DIR)/obj/$(VARIANT)-$(BUILD)$(if $(filter 1,$(NO_WASM)),-nowasm)
 QUICKJS_LIB = $(OBJ_DIR)/libquickjs.a
+BROTLI_DICT_OBJ = $(OBJ_DIR)/brotli-dict.o
 VERSION_H = $(BUILD_DIR)/version.h
 
 SRCS = $(addprefix src/, \
@@ -221,13 +248,10 @@ else
 WAMR_LINK = $(WAMR_LIB)
 endif
 
-$(TARGET): $(OBJS) $(QUICKJS_LIB) $(WAMR_LINK) $(WOLFSSL_LIB_STATIC) $(CROSS_BUILD_LIBS)
+$(TARGET): $(OBJS) $(BROTLI_DICT_OBJ) $(QUICKJS_LIB) $(WAMR_LINK) $(WOLFSSL_LIB_STATIC) $(CROSS_BUILD_LIBS)
 	@echo "Linking $@..."
 	mkdir -p $(BUILD_DIR)
-	$(CC) -o $@ $(OBJS) $(QUICKJS_LIB) $(WAMR_LINK) $(LDFLAGS) $(LIBS)
-ifneq ($(BUILD), debug)
-	strip $@
-endif
+	$(CC) -o $@ $(OBJS) $(BROTLI_DICT_OBJ) $(QUICKJS_LIB) $(WAMR_LINK) $(LDFLAGS) $(LIBS)
 	@echo "Build complete: $@"
 
 $(OBJ_DIR)/%.o: %.c | $(WOLFSSL_LIB_STATIC) $(CROSS_BUILD_LIBS)
@@ -255,6 +279,19 @@ $(OBJ_DIR)/src/quickjs-libc.o: $(VERSION_H)
 $(OBJ_DIR)/%.d: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MM -MT '$(OBJ_DIR)/$*.o' $< > $@
+
+# 把内嵌的字典流转成只读 .rdata 目标文件。
+# 源文件来自 brotli 子模块，可能尚未 init（与 brotli 库规则同样自愈）；
+# 用 wildcard 作前置条件，缺失时也不至于让 make 直接报 "No rule to make target"。
+# 符号名取输入 basename，故先拷到对象目录再 cd 进去，保证是 _binary_brotli_dict_br_*
+$(BROTLI_DICT_OBJ): $(wildcard $(BROTLI_DICT_BR))
+	@echo "Embedding brotli dictionary blob..."
+	@if [ ! -f "$(BROTLI_DICT_BR)" ]; then git submodule update --init --depth 1 $(BROTLI_DIR); fi
+	@mkdir -p $(dir $@)
+	cp $(BROTLI_DICT_BR) $(dir $@)brotli-dict.br
+	cd $(dir $@) && $(OBJCOPY) -I binary -O $(OBJCOPY_FMT) -B $(OBJCOPY_BFD) \
+		--rename-section .data=.rdata,alloc,load,readonly,data,contents \
+		brotli-dict.br $(notdir $@)
 
 $(OBJ_DIR)/app.o: src/app.rc src/app.manifest
 	@echo "Compiling resource $<..."
@@ -314,8 +351,10 @@ WAMR_CMAKE_OPTS = \
 	-DWAMR_BUILD_INVOKE_NATIVE_GENERAL=1 \
 	-DWAMR_BUILD_EXCE_HANDLING=0 \
 	-DCMAKE_BUILD_TYPE=Release \
-	-DCMAKE_C_FLAGS="-D_SSIZE_T_DEFINED" \
-	-DCMAKE_CXX_FLAGS="-D_SSIZE_T_DEFINED"
+	-DCMAKE_C_FLAGS="-D_SSIZE_T_DEFINED -flto -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables" \
+	-DCMAKE_C_FLAGS_RELEASE="-Os -DNDEBUG" \
+	-DCMAKE_CXX_FLAGS="-D_SSIZE_T_DEFINED -flto -fno-asynchronous-unwind-tables -fno-unwind-tables" \
+	-DCMAKE_CXX_FLAGS_RELEASE="-Os -DNDEBUG"
 
 $(WAMR_LIB):
 	@echo "Building WAMR ($(VARIANT))..."
@@ -339,7 +378,7 @@ WOLFSSL_CMAKE_OPTS = \
 	-DCMAKE_SYSTEM_NAME=Windows \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_C_FLAGS_RELEASE="-Os" \
-	-DCMAKE_C_FLAGS="-DSP_INT_BITS=4096" \
+	-DCMAKE_C_FLAGS="-DSP_INT_BITS=4096 -flto -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables" \
 	-DBUILD_SHARED_LIBS=OFF \
 	-DWOLFSSL_TLS13=OFF \
 	-DWOLFSSL_MLKEM=OFF \
@@ -381,6 +420,8 @@ $(WOLFSSL_LIB_STATIC):
 	cp $(WOLFSSL_BUILD_DIR)/libwolfssl.a $(WOLFSSL_LIB_STATIC)
 	@echo "Minimal wolfSSL build complete: $(WOLFSSL_LIB_STATIC)"
 
+# cmake 会无条件编 brotlienc，但带 BROTLI_EXTERNAL_DICTIONARY_DATA 的编码器
+# 依赖运行时先 BrotliSetDictionaryData；本工程只链 dec/common，不链 enc。
 $(BROTLI_LIB) $(BROTLI_COMMON_LIB):
 	@echo "Building brotli ($(VARIANT))..."
 	@if [ ! -f "$(BROTLI_DIR)/README.md" ]; then git submodule update --init --depth 1 $(BROTLI_DIR); fi
@@ -389,6 +430,8 @@ $(BROTLI_LIB) $(BROTLI_COMMON_LIB):
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_C_COMPILER=$(CC) \
 		-DCMAKE_SYSTEM_NAME=Windows \
+		-DCMAKE_C_FLAGS="-DBROTLI_EXTERNAL_DICTIONARY_DATA=1 -flto -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables" \
+		-DCMAKE_C_FLAGS_RELEASE="-Os -DNDEBUG" \
 		-DBUILD_SHARED_LIBS=OFF \
 		-DBROTLI_DISABLE_TESTS=ON \
 		-DBROTLI_DISABLE_TOOLS=ON

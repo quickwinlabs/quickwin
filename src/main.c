@@ -192,6 +192,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
      * 长驻进程（server）就等于静默。错误输出必须即时可见。 */
     setvbuf(stderr, NULL, _IONBF, 0);
 
+    /* Brotli 静态字典以「不含字典的流」内嵌，必须赶在任何解压之前注入：
+     * 内嵌 QWBR 脚本、HTTP br 响应、brotli 模块都走同一个解码器。
+     * 放在线程启动前，避免多个 Worker 并发初始化。 */
+    if (js_brotli_init_dictionary() != 0) {
+        fprintf(stderr, "fatal: brotli dictionary bootstrap failed\n");
+        return 1;
+    }
+
     /* Slot grammar, fixed order: exe [-d] [-o target] [-e code | file].
      * Everything past the slots reaches the script via scriptArgs
      * untouched; the file slot rejects '-'-leading tokens (run such
