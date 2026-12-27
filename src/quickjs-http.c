@@ -181,6 +181,26 @@ static void get_cache_dirW(wchar_t* buf, int buf_size) {
     buf[0] = L'\0';
 }
 
+// Recursively ensure the cache dir exists: __httpCache__.dir may be a multi-level
+// path (e.g. %TEMP%\<APP>\cache). CreateDirectoryW only creates the last component,
+// so walk the path and create each prefix; existing/invalid prefixes (".", "..",
+// "C:", "\\server") just fail harmlessly. Both '\' and '/' act as separators.
+static void ensure_cache_dirW(void) {
+    wchar_t dir[MAX_PATH];
+    get_cache_dirW(dir, MAX_PATH);
+    if (!dir[0]) return;
+    DWORD attr = GetFileAttributesW(dir);
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return;
+    for (size_t i = 0; dir[i]; i++) {
+        if (dir[i] == L'\\' || dir[i] == L'/') {
+            dir[i] = L'\0';
+            if (dir[0]) CreateDirectoryW(dir, NULL);
+            dir[i] = L'\\';
+        }
+    }
+    CreateDirectoryW(dir, NULL);
+}
+
 static void cache_pathW(const wchar_t* cache_dir, const char* url,
                         wchar_t* path, int path_size, const wchar_t* ext) {
     unsigned long long h = fnv1a_64(url);
@@ -248,9 +268,7 @@ static void write_cache_file(const char* url, int max_age,
     cache_path_for(url, L".meta", meta_path, MAX_PATH);
     cache_path_for(url, L".body", body_path, MAX_PATH);
 
-    wchar_t dir[MAX_PATH];
-    get_cache_dirW(dir, MAX_PATH);
-    CreateDirectoryW(dir, NULL);
+    ensure_cache_dirW();
 
     // INI format: [headers] section + [meta] section
     char meta_buf[2048];
@@ -443,10 +461,8 @@ static JSValue js_cache_readBody(JSContext *ctx, JSValueConst this_val,
 
 static JSValue js_cache_write(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv) {
-    // ensure the cache dir exists (may be a custom one set via __httpCache__.dir)
-    wchar_t dir[MAX_PATH];
-    get_cache_dirW(dir, MAX_PATH);
-    if (dir[0]) CreateDirectoryW(dir, NULL);
+    // ensure the cache dir exists (may be a custom, possibly nested, dir)
+    ensure_cache_dirW();
 
     const char* url = JS_ToCString(ctx, argv[0]);
     if (!url) return JS_EXCEPTION;

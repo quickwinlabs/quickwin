@@ -241,6 +241,19 @@ export const suite = {
         remove(subDir + '/' + dirKey + '.meta')
         remove(subDir + '/' + dirKey + '.body')
 
+        t.section('nested custom dir is created recursively')
+        const nestedDir = origDir + '/auto/nested'
+        try {
+            __httpCache__.dir = nestedDir
+            __httpCache__.write(dirUrl, dirIni, 'nested-body')
+            assert('nested cache dir auto-created', __httpCache__.readMeta(dirUrl) !== null)
+        } finally {
+            __httpCache__.dir = ''
+        }
+        const nestedKey = __httpCache__.cacheKey(dirUrl)
+        remove(nestedDir + '/' + nestedKey + '.meta')
+        remove(nestedDir + '/' + nestedKey + '.body')
+
         t.section('cleanCache(seconds): expired and untouched entries')
         const nowSec = Math.floor(Date.now() / 1000)
         const expUrl = 'https://test.local/clean-expired'
