@@ -179,6 +179,10 @@ export const GetWindowThreadProcessId = /*@__PURE__*/ b('GetWindowThreadProcessI
  *  @param args_0 hWnd
  *  @param args_1 bEnable 非 0 启用 */
 export const EnableWindow = /*@__PURE__*/ b('EnableWindow', '<HWND>ptr i32 -> i32')
+/** 窗口是否处于启用状态
+ *  @returns 非 0 = 启用
+ *  @param args_0 hWnd */
+export const IsWindowEnabled = /*@__PURE__*/ b('IsWindowEnabled', '<HWND>ptr -> i32')
 /** 取父窗口
  *  @returns 父窗口句柄；无 → NULL
  *  @param args_0 hWnd */
@@ -334,6 +338,19 @@ export const FrameRect = /*@__PURE__*/ b('FrameRect', '<HDC>ptr! <RECT>ptr <>ptr
  *  @returns 成功 → 非 0
  *  @param args_1 [in] lprc */
 export const InvertRect = /*@__PURE__*/ b('InvertRect', '<HDC>ptr! <RECT>ptr -> i32', { RECT })
+/** 画焦点虚线框（不填充）
+ *  @returns 成功 → 非 0
+ *  @param args_0 hdc 目标 DC
+ *  @param args_1 [in] lprc 焦点框 */
+export const DrawFocusRect = /*@__PURE__*/ b('DrawFocusRect', '<HDC>ptr! <RECT>ptr -> i32', { RECT })
+/** 取系统颜色
+ *  @returns COLORREF（0x00BBGGRR）
+ *  @param args_0 nIndex COLOR_* 索引（SysColor） */
+export const GetSysColor = /*@__PURE__*/ b('GetSysColor', 'i32@SysColor -> u32')
+/** 取系统颜色画刷（系统持有，勿 DeleteObject）
+ *  @returns 画刷句柄；失败 → 0
+ *  @param args_0 nIndex COLOR_* 索引（SysColor） */
+export const GetSysColorBrush = /*@__PURE__*/ b('GetSysColorBrush', 'i32@SysColor -> <>ptr')
 /** 标记窗口区域失效（触发重绘）
  *  @returns 成功 → 非 0
  *  @param args_0 hWnd

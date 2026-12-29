@@ -43,6 +43,7 @@ type PlainMsgParams = { wParam: number; lParam: number }
 type PlainMsg =
     // —— 窗口消息（onEvent 会收到；部分也经 gui.SendMessage 发送）——
     | WmMsg.NULL | WmMsg.CREATE | WmMsg.DESTROY | WmMsg.COMMAND | WmMsg.PAINT
+    | WmMsg.PRINT | WmMsg.PRINTCLIENT
     | WmMsg.CLOSE | WmMsg.ERASEBKGND | WmMsg.SETCURSOR | WmMsg.GETFONT | WmMsg.SIZE
     | WmMsg.NCHITTEST | WmMsg.NCLBUTTONDOWN | WmMsg.VSCROLL | WmMsg.HSCROLL
     | WmMsg.MOUSEWHEEL | WmMsg.CHAR | WmMsg.LBUTTONDOWN | WmMsg.LBUTTONUP
@@ -58,6 +59,7 @@ type PlainMsg =
     | 1030
     | TbMsg.SETPOS | TbMsg.GETPOS | ProgressMsg.SETPOS
     | ComboBoxMsg.RESETCONTENT | ComboBoxMsg.SETCURSEL | ComboBoxMsg.GETCURSEL
+    | ComboBoxMsg.SETITEMHEIGHT | ComboBoxMsg.GETITEMHEIGHT
     | ButtonMsg.SETCHECK | ButtonMsg.GETCHECK
     | TvMsg.GETCOUNT | TvMsg.DELETEITEM | TvMsg.SETEXTENDEDSTYLE
     | LbMsg.RESETCONTENT | LbMsg.SETCURSEL | LbMsg.SETTOPINDEX | LbMsg.GETCURSEL
@@ -95,6 +97,7 @@ declare global {
         [TtMsg.ADDTOOLW]: { wParam: number; lParam: MaybePtr<'TTTOOLINFOW'> }
         [TtMsg.DELTOOLW]: { wParam: number; lParam: MaybePtr<'TTTOOLINFOW'> }
         [ComboBoxMsg.ADDSTRING]: { wParam: number; lParam: MaybePtr<'WCHAR'> }
+        [ComboBoxMsg.GETLBTEXT]: { wParam: number; lParam: MaybePtr<'WCHAR'> }
         [LbMsg.ADDSTRING]: { wParam: number; lParam: MaybePtr<'WCHAR'> }
         // LB_GETSELITEMS 的 lParam 是 int 数组（元素为选中项索引）；品牌 'i32' = 元素类型，
         // 调用方用 I32.alloc(n) 分配 n 个元素、Int32Array 视图读回（标量 decode 只读第一个，

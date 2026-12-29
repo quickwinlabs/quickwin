@@ -116,6 +116,8 @@ export const enum WmMsg {
     GETTEXT = 13, // 0xD
     GETTEXTLENGTH = 14, // 0xE
     PAINT = 15, // 0xF
+    PRINT = 791, // 0x317
+    PRINTCLIENT = 792, // 0x318
     CLOSE = 16, // 0x10
     QUERYENDSESSION = 17, // 0x11
     QUIT = 18, // 0x12
@@ -258,6 +260,16 @@ export const enum ScrollInfoFlag {
 export const enum SysMetrics {
     CXSCREEN = 0, // 0x0
     CYSCREEN = 1, // 0x1
+    CXSCROLL = 2, // 0x2
+}
+
+export const enum SysColor {
+    WINDOW = 5, // 0x5
+    WINDOWTEXT = 8, // 0x8
+    HIGHLIGHT = 13, // 0xD
+    HIGHLIGHTTEXT = 14, // 0xE
+    BTNFACE = 15, // 0xF
+    GRAYTEXT = 17, // 0x11
 }
 
 export const enum Spi {
@@ -537,6 +549,8 @@ export const enum ComboBoxMsg {
     GETCOUNT = 326, // 0x146
     GETLBTEXT = 328, // 0x148
     GETLBTEXTLEN = 329, // 0x149
+    SETITEMHEIGHT = 339, // 0x153
+    GETITEMHEIGHT = 340, // 0x154
 }
 
 export const enum CbnCode {
@@ -1009,6 +1023,11 @@ export const enum IDI {
 }
 
 export const enum DrawTextFlag {
+    LEFT = 0, // 0x0
+    VCENTER = 4, // 0x4
+    SINGLELINE = 32, // 0x20
+    NOPREFIX = 2048, // 0x800
+    END_ELLIPSIS = 32768, // 0x8000
     CALCRECT = 1024, // 0x400
 }
 
@@ -1327,6 +1346,7 @@ declare global {
         ScrollCmd: ScrollCmd
         ScrollInfoFlag: ScrollInfoFlag
         SysMetrics: SysMetrics
+        SysColor: SysColor
         Spi: Spi
         ButtonStyle: ButtonStyle
         MouseKeyFlag: MouseKeyFlag

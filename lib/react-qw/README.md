@@ -161,7 +161,8 @@ interface CheckBoxProps {
 
 ### ComboBox
 
-Dropdown list.
+Dropdown list. `style.height` controls the collapsed selection-field height (matching
+sibling controls on both classic and themed Windows).
 
 ```ts
 interface ComboBoxProps {
